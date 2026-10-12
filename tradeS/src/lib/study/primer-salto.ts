@@ -52,9 +52,9 @@ export interface PrimerSaltoParams {
  * sized, which removes a coupled decision rather than betting on it.
  */
 export const DEFAULT_PARAMS: PrimerSaltoParams = {
-  trendDays: 5,
+  trendDays: 3,
   trendWindow: 10,
-  useExhaust: true,
+  useExhaust: false,
   rsiLen: 14,
   rsiOS: 35,
   maFastLen: 20,

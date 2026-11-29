@@ -5,6 +5,7 @@ Prueba cada estrategia con buenos datos en MULTIPLES timeframes usando backtesti
 Una estrategia "pasa" solo si es rentable y estable en varios timeframes, no en uno solo.
 
 Uso:
+    python -m src.rbi.backtest.run_backtest --token <MINT>        # token de Solana (Birdeye)
     python -m src.rbi.backtest.run_backtest                       # todas, datos HyperLiquid
     python -m src.rbi.backtest.run_backtest --strategy sma_cross --coin ETH
     python -m src.rbi.backtest.run_backtest --synthetic           # sin internet
@@ -24,6 +25,7 @@ warnings.filterwarnings("ignore")
 RESULTS_DIR = Path(__file__).parent / "results"
 
 TIMEFRAMES = {"15m": 30, "1h": 120, "4h": 365}   # timeframe -> dias de historia
+TIMEFRAMES_SOL = {"5m": 7, "15m": 30, "1h": 90}  # memecoins: viven poco, timeframes mas cortos
 
 # Criterios para pasar a incubacion (ajustalos a tu gusto)
 PASS_RULES = {"min_return_pct": 0, "min_sharpe": 0.5, "max_drawdown_pct": -25, "min_trades": 10}
@@ -41,9 +43,11 @@ OPT_GRIDS = {
 }
 
 
-def get_data(coin, tf, days, synthetic):
+def get_data(coin, tf, days, synthetic, token=None):
     if synthetic:
         return ohlcv.synthetic(timeframe=tf, seed=sum(map(ord, tf)))
+    if token:
+        return ohlcv.fetch_birdeye(token, tf, days)
     return ohlcv.fetch_hyperliquid(coin, tf, days)
 
 
@@ -69,20 +73,37 @@ def passed(row):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--strategy", choices=list(STRATEGIES), help="por defecto: todas")
-    ap.add_argument("--coin", default="BTC")
+    ap.add_argument("--coin", default="BTC", help="HyperLiquid")
+    ap.add_argument("--token", help="Solana: mint del token (datos de Birdeye, necesita BIRDEYE_API_KEY)")
     ap.add_argument("--cash", type=float, default=100_000)
-    ap.add_argument("--commission", type=float, default=0.00045)  # taker fee HyperLiquid ~0.045%
+    ap.add_argument("--commission", type=float, default=None,
+                    help="por lado. Defecto: 0.00045 HyperLiquid, 0.005 Solana (fees+slippage memecoins)")
     ap.add_argument("--synthetic", action="store_true")
     ap.add_argument("--optimize", action="store_true")
     ap.add_argument("--plot", action="store_true", help="guarda un HTML por prueba")
     args = ap.parse_args()
+    if args.commission is None:
+        args.commission = 0.005 if args.token else 0.00045
+    if args.token:
+        from dotenv import load_dotenv
+        load_dotenv()
+    label = args.token[:8] if args.token else args.coin
+    timeframes = TIMEFRAMES_SOL if args.token else TIMEFRAMES
 
     RESULTS_DIR.mkdir(exist_ok=True)
     names = [args.strategy] if args.strategy else list(STRATEGIES)
     rows = []
     for name in names:
-        for tf, days in TIMEFRAMES.items():
-            data = get_data(args.coin, tf, days, args.synthetic)
+        for tf, days in timeframes.items():
+            try:
+                data = get_data(args.coin, tf, days, args.synthetic, args.token)
+            except Exception as e:
+                raise SystemExit(f"No pude bajar datos ({e}).\n"
+                                 "- Solana: pon BIRDEYE_API_KEY en tu archivo .env\n"
+                                 "- Sin internet/keys: usa --synthetic para probar")
+            if len(data) < 100:
+                print(f"{name} {tf}: solo {len(data)} velas, se salta (token muy nuevo?)")
+                continue
             bt, s = run_one(name, data, args.cash, args.commission, args.optimize)
             row = {"strategy": name, "timeframe": tf, "bars": len(data),
                    "return_pct": round(s["Return [%]"], 2),
@@ -95,10 +116,10 @@ def main():
             row["pass"] = passed(row)
             rows.append(row)
             if args.plot:
-                bt.plot(filename=str(RESULTS_DIR / f"{name}_{args.coin}_{tf}.html"), open_browser=False)
+                bt.plot(filename=str(RESULTS_DIR / f"{name}_{label}_{tf}.html"), open_browser=False)
 
     df = pd.DataFrame(rows)
-    out = RESULTS_DIR / f"summary_{args.coin}{'_synthetic' if args.synthetic else ''}.csv"
+    out = RESULTS_DIR / f"summary_{label}{'_synthetic' if args.synthetic else ''}.csv"
     df.to_csv(out, index=False)
     pd.set_option("display.width", 200)
     pd.set_option("display.float_format", "{:.2f}".format)

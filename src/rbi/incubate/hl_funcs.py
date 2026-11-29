@@ -148,7 +148,7 @@ class PaperExchange:
                 continue
             hit = (o["kind"] == "sl" and px <= o["px"]) or (o["kind"] == "tp" and px >= o["px"])
             if hit:
-                self.log.append(f"{o['kind'].upper()} ejecutado @ {px:.2f}")
+                self.log.append(f"{o['kind'].upper()} ejecutado @ {px:.6g}")
                 self.close_position(coin)
 
     def get_position(self, coin):
@@ -172,12 +172,12 @@ class PaperExchange:
             self.orders.append({"coin": coin, "kind": "sl", "px": sl_px})
         if tp_px:
             self.orders.append({"coin": coin, "kind": "tp", "px": tp_px})
-        self.log.append(f"{'BUY' if is_buy else 'SELL'} {size} {coin} @ {px:.2f} SL={sl_px} TP={tp_px}")
+        self.log.append(f"{'BUY' if is_buy else 'SELL'} {size} {coin} @ {px:.6g} SL={sl_px} TP={tp_px}")
         return {"status": "paper"}
 
     def close_position(self, coin):
         p = self.pos.pop(coin, None)
         if p:
             self.balance += p["size"] * (self.get_price(coin) - p["entry_px"])
-            self.log.append(f"CLOSE {coin} @ {self.get_price(coin):.2f}")
+            self.log.append(f"CLOSE {coin} @ {self.get_price(coin):.6g}")
         self.cancel_all_orders(coin)

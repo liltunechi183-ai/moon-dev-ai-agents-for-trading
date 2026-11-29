@@ -3,12 +3,13 @@
 # 🔒 Keep your API keys and secrets safe!
 
 # Trading APIs
-BIRDEYE_API_KEY=your_birdeye_api_key_here
-RPC_ENDPOINT=your_helius_rpc_endpoint_here
+BIRDEYE_API_KEY=your_birdeye_api_key_here        # precios/velas de tokens Solana (birdeye.so)
+RPC_ENDPOINT=your_helius_rpc_endpoint_here       # opcional: Helius/QuickNode (mas rapido que el publico)
+JUPITER_API_KEY=your_jupiter_key_here            # opcional: gratis en portal.jup.ag (mas limite de uso)
 MOONDEV_API_KEY=your_moondev_key_here
 
 # Blockchain Keys (⚠️ Keep these extremely safe!)
-SOLANA_PRIVATE_KEY=your_base58_private_key_here
+SOLANA_PRIVATE_KEY=your_base58_private_key_here  # usa una wallet NUEVA solo para el bot, con poco dinero
 
 # AI Service Keys
 ANTHROPIC_KEY=your_claude_key_here

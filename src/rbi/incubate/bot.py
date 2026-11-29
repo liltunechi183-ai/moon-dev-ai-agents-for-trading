@@ -16,8 +16,10 @@ Checklist implementado:
   [x] Opcional: confirmar cada entrada con el AI Trading Agent (AI_CONFIRM)
 
 Uso:
-    python -m src.rbi.incubate.bot                 # DRY_RUN (simulado), por defecto
-    python -m src.rbi.incubate.bot --live          # dinero real: requiere HL_SECRET_KEY en .env
+    python -m src.rbi.incubate.bot                 # DRY_RUN (simulado) en Solana, por defecto
+    python -m src.rbi.incubate.bot --token <MINT>  # cualquier token de Solana (pump.fun, etc.)
+    python -m src.rbi.incubate.bot --live          # dinero real en Solana via Jupiter
+    python -m src.rbi.incubate.bot --exchange hyperliquid --live   # HyperLiquid (no disponible en EE.UU.)
     python -m src.rbi.incubate.bot --once          # un solo ciclo (para probar)
     python -m src.rbi.incubate.bot --strategy donchian --ai   # otra estrategia + filtro IA
 """
@@ -34,12 +36,14 @@ from src.rbi.backtest.strategies import STRATEGIES, live_signal
 from src.rbi.incubate.hl_funcs import MIN_ORDER_USD, HyperLiquid, PaperExchange
 
 # ===================== CONFIG =====================
-COIN = "BTC"
+EXCHANGE = "solana"             # "solana" (Jupiter, disponible en EE.UU.) o "hyperliquid"
+SOL_MINT = "So11111111111111111111111111111111111111112"
+COIN = SOL_MINT                 # en Solana: direccion (mint) del token. En HyperLiquid: "BTC", "ETH"...
 STRATEGY = "sma_cross"          # la que paso el backtest
 STRATEGY_PARAMS = {}            # pega aqui los params optimizados del backtest
 TIMEFRAME = "1h"
-USD_SIZE = 10                   # tamaño minimo ($10 minimo en HyperLiquid). Escala despacio.
-ENTRY_TYPE = "limit"            # "limit" o "market"
+USD_SIZE = 10                   # tamaño minimo para incubar. Escala despacio.
+ENTRY_TYPE = "limit"            # "limit" o "market" (en Solana/Jupiter siempre es market)
 LIMIT_OFFSET_PCT = 0.0005       # limit un poco por debajo del precio para ser maker
 SL_PCT = 0.03                   # stop loss obligatorio
 TP_PCT = 0.06                   # take profit (None para desactivar)
@@ -93,6 +97,10 @@ class RiskManager:
         return min(USD_SIZE, MAX_USD_SIZE)
 
 
+def fmt(price):
+    return f"{price:.6g}"           # sirve para BTC (91234.5) y memecoins (0.00001234)
+
+
 def bot_cycle(ex, risk):
     try:
         pos = ex.get_position(COIN)
@@ -103,6 +111,9 @@ def bot_cycle(ex, risk):
             print(f"[debug] price={price} pos={pos} signal={signal}")
 
         # --- ya en posicion: manejar salida ---
+        if pos.get("closed_by"):
+            log("sl_tp_hit", detail=f"{pos['closed_by']} @ {fmt(price)}")
+            return
         if pos["in_pos"]:
             if pos["pnl_pct"] <= -MAX_LOSS_PCT_PER_POSITION:
                 ex.close_position(COIN)
@@ -116,10 +127,15 @@ def bot_cycle(ex, risk):
 
         # --- sin posicion: solo entrar si hay señal y el riesgo lo permite ---
         if signal != "buy":
-            log("no_signal", detail=f"price={price:.2f}")
+            log("no_signal", detail=f"price={fmt(price)}")
             return
         if not risk.can_open():
             return
+        if hasattr(ex, "is_safe"):                       # filtro anti-rug (Solana)
+            safe, why = ex.is_safe(COIN)
+            if not safe:
+                log("unsafe_token", detail=why)
+                return
         if AI_CONFIRM:
             ai = agents_bridge.ask_agent(COIN, df)
             ok = ai["action"] == "BUY" and ai["confidence"] >= AI_MIN_CONFIDENCE
@@ -131,25 +147,32 @@ def bot_cycle(ex, risk):
             log("ai_ok", detail=f"agente=BUY {ai['confidence']}%")
 
         ex.cancel_all_orders(COIN)                       # limpiar antes de abrir
-        entry = price * (1 - LIMIT_OFFSET_PCT) if ENTRY_TYPE == "limit" else None
+        use_limit = ENTRY_TYPE == "limit" and EXCHANGE == "hyperliquid"
+        entry = price * (1 - LIMIT_OFFSET_PCT) if use_limit else None
         ref = entry or price
         size = ex.round_size(COIN, risk.size_usd() / ref)
         sl = ex.round_price(COIN, ref * (1 - SL_PCT))
         tp = ex.round_price(COIN, ref * (1 + TP_PCT)) if TP_PCT else None
         entry = ex.round_price(COIN, entry) if entry else None
         ex.open_order_deluxe(COIN, True, size, entry_px=entry, sl_px=sl, tp_px=tp)
-        log("open_long", detail=f"size={size} entry={entry or 'market'} sl={sl} tp={tp}")
+        log("open_long", detail=f"size={size:.6g} entry={entry or 'market'} sl={sl} tp={tp}")
     except Exception as e:  # el bot nunca debe morir por un error de red
         log("error", detail=repr(e))
 
 
 def make_paper_feed():
-    """En DRY_RUN intenta datos reales de HyperLiquid; si no hay red, usa sinteticos que avanzan."""
+    """En DRY_RUN intenta datos reales (Birdeye en Solana, HyperLiquid si no);
+    si no hay red o API key, usa datos sinteticos que avanzan una vela por ciclo."""
     from src.rbi.data import ohlcv
     try:
+        if EXCHANGE == "solana":
+            from src.rbi.incubate.sol_funcs import birdeye_ohlcv
+            birdeye_ohlcv(COIN, TIMEFRAME, bars=200)
+            return lambda coin: birdeye_ohlcv(coin, TIMEFRAME, bars=200)
         ohlcv.fetch_hyperliquid(COIN, TIMEFRAME, days=10, use_cache=False)
         return lambda coin: ohlcv.fetch_hyperliquid(coin, TIMEFRAME, days=10)
-    except Exception:
+    except Exception as e:
+        print(f"(sin datos reales: {e!r} -> usando datos sinteticos)")
         data = ohlcv.synthetic(n=5000, timeframe=TIMEFRAME)
         state = {"i": 200}
 
@@ -160,10 +183,12 @@ def make_paper_feed():
 
 
 def main():
-    global STRATEGY, COIN, AI_CONFIRM
+    global STRATEGY, COIN, AI_CONFIRM, EXCHANGE
     ap = argparse.ArgumentParser()
+    ap.add_argument("--exchange", choices=["solana", "hyperliquid"], help=f"por defecto: {EXCHANGE}")
+    ap.add_argument("--token", help="Solana: mint del token (lo copias de pump.fun, Birdeye o Dexscreener)")
     ap.add_argument("--live", action="store_true", help="opera con dinero real")
-    ap.add_argument("--testnet", action="store_true")
+    ap.add_argument("--testnet", action="store_true", help="solo HyperLiquid")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--cycles", type=int, default=0, help="solo DRY_RUN: N ciclos rapidos y salir")
     ap.add_argument("--strategy", choices=list(STRATEGIES), help=f"por defecto: {STRATEGY}")
@@ -171,19 +196,26 @@ def main():
     ap.add_argument("--ai", action="store_true", help="activa AI_CONFIRM")
     args = ap.parse_args()
 
+    from dotenv import load_dotenv
+    load_dotenv()
+    EXCHANGE = "hyperliquid" if args.testnet else (args.exchange or EXCHANGE)
+    if EXCHANGE == "hyperliquid" and COIN == SOL_MINT:
+        COIN = "BTC"
     STRATEGY = args.strategy or STRATEGY
-    COIN = args.coin or COIN
+    COIN = args.token or args.coin or COIN
     AI_CONFIRM = AI_CONFIRM or args.ai
 
-    if args.live or args.testnet:
-        from dotenv import load_dotenv
-        load_dotenv()
+    if args.live and EXCHANGE == "solana":
+        from src.rbi.incubate.sol_funcs import SolanaJupiter
+        ex = SolanaJupiter()
+        log("start", detail=f"LIVE SOLANA wallet={ex.address[:6]}... token={COIN} {STRATEGY} ${USD_SIZE}")
+    elif args.live or args.testnet:
         ex = HyperLiquid(testnet=args.testnet)
         log("start", detail=f"LIVE{' TESTNET' if args.testnet else ''} {COIN} {STRATEGY} ${USD_SIZE}")
     else:
         feed = make_paper_feed()
         ex = PaperExchange(feed)
-        log("start", detail=f"DRY_RUN {COIN} {STRATEGY} ${USD_SIZE} AI={AI_CONFIRM}")
+        log("start", detail=f"DRY_RUN {EXCHANGE} {COIN} {STRATEGY} ${USD_SIZE} AI={AI_CONFIRM}")
 
     risk = RiskManager(ex)
 

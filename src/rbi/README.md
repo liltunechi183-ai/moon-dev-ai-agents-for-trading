@@ -6,10 +6,72 @@ Para automatizar tu trading primero investigas estrategias, después las pruebas
 
 ```
  RESEARCH  ──►  BACKTEST  ──►  INCUBATE
- ideas_backlog   backtesting.py   bot $10 en HyperLiquid
+ ideas_backlog   backtesting.py   bot $10 en Solana (Jupiter)
       ▲              │ no pasa          │ revisar cada 12h
       └──────────────┘                  ▼ si va bien, escalar despacio
 ```
+
+**Exchange:** por defecto opera en **Solana con Jupiter** (disponible en EE.UU.). Sirve para los tokens que ves en pump.fun y Fomo: compras y vendes esos mismos tokens desde tu propia wallet. HyperLiquid sigue como opción (`--exchange hyperliquid`), pero no está disponible en EE.UU. No uses VPN para entrar.
+
+---
+
+## Paso a paso en tu Mac (primera vez)
+
+Abre la app **Terminal** y pega un comando a la vez.
+
+**1. Descarga el código y entra a la rama del sistema RBI**
+```bash
+git clone https://github.com/liltunechi183-ai/moon-dev-ai-agents-for-trading.git
+cd moon-dev-ai-agents-for-trading
+git checkout claude/festive-pasteur-veg07m
+```
+
+**2. Crea un entorno de Python e instala todo**
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+Cada vez que abras una Terminal nueva: `cd moon-dev-ai-agents-for-trading` y luego `source venv/bin/activate`.
+
+**3. Prueba que todo funciona, sin claves y sin dinero (datos de prueba)**
+```bash
+python -m src.rbi.backtest.run_backtest --synthetic
+python -m src.rbi.incubate.bot --cycles 300
+```
+
+**4. Crea tu archivo `.env` con tus claves.** Copia la plantilla y ábrela para editarla:
+```bash
+cp ".env example" .env
+open -e .env
+```
+| Variable | ¿Para qué? | ¿Dónde se consigue? | ¿Obligatoria? |
+|---|---|---|---|
+| `BIRDEYE_API_KEY` | precios y velas de tokens Solana | birdeye.so → API | sí, para datos reales |
+| `SOLANA_PRIVATE_KEY` | firmar las compras y ventas | Phantom/Solflare → crea una wallet **nueva** → exportar clave privada | solo para `--live` |
+| `ANTHROPIC_KEY` | filtro de IA (`--ai`) | console.anthropic.com | solo para `--ai` |
+| `RPC_ENDPOINT` | conexión a Solana más rápida | Helius / QuickNode | opcional |
+| `JUPITER_API_KEY` | más límite de uso en Jupiter | portal.jup.ag (gratis) | opcional |
+
+> **Seguridad:** usa una wallet **solo para el bot**, con poco dinero (por ejemplo $20 en USDC y ~$2 en SOL para las comisiones). **Nunca compartas tu `.env` ni tu clave privada con nadie, ni conmigo.** El archivo `.env` ya está en `.gitignore`, así que no se sube a GitHub.
+
+**5. Backtest con datos reales de un token** (copia el "mint" / contract address de pump.fun, Birdeye o Dexscreener):
+```bash
+python -m src.rbi.backtest.run_backtest --token 9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump
+```
+
+**6. Bot simulado con precios reales** (no gasta dinero):
+```bash
+python -m src.rbi.incubate.bot --token <MINT> --strategy <la que pasó el backtest>
+```
+
+**7. Dinero real, con tamaño mínimo** (solo cuando los pasos 5 y 6 se vean bien):
+```bash
+python -m src.rbi.incubate.bot --live --token <MINT> --strategy <la que pasó>
+```
+Revisa `src/rbi/incubate/bot_log.csv` a las pocas horas, y después cada 12 horas. Para detenerlo: `Ctrl + C`.
+
+---
 
 ## 1. Research — `research/`
 Fuentes: Google Scholar (papers de PhDs sobre estrategias), libros de trading y de traders, podcasts de traders, videos de trading.
@@ -23,21 +85,25 @@ python -m src.rbi.research.research status 5 backtest
 ```
 
 ## 2. Backtest — `backtest/`
-Datos OHLCV de HyperLiquid (sin API key) en **varios timeframes** (15m, 1h, 4h) con `backtesting.py`.
+Prueba cada estrategia en **varios timeframes** con `backtesting.py`:
+- **Solana** (`--token`): datos de Birdeye. Timeframes 5m / 15m / 1h. Comisión por defecto de 0.5% por lado, porque fees y slippage en memecoins son altos.
+- **HyperLiquid** (`--coin`): datos públicos. Timeframes 15m / 1h / 4h.
+
 Una estrategia pasa si cumple `PASS_RULES` (retorno > 0, Sharpe ≥ 0.5, drawdown ≥ -25%, ≥ 10 trades) en al menos 2 de 3 timeframes.
 
 ```bash
-python -m src.rbi.backtest.run_backtest                  # todas las estrategias, BTC
-python -m src.rbi.backtest.run_backtest --coin ETH --strategy sma_cross --optimize --plot
+python -m src.rbi.backtest.run_backtest --token <MINT>
+python -m src.rbi.backtest.run_backtest --token <MINT> --strategy donchian --optimize --plot
 python -m src.rbi.backtest.run_backtest --synthetic      # probar sin internet
 ```
+
 ### Estrategias incluidas
 | clave | idea | de dónde sale |
 |---|---|---|
 | `sma_cross` | cruce de medias | libros trend following |
 | `rsi_mr` | reversión con RSI | papers de mean reversion |
 | `bb_breakout` | ruptura de Bollinger | videos / podcasts |
-| `funding_fade` | funding extremo negativo → long | podcast (usa funding de HyperLiquid) |
+| `funding_fade` | funding extremo negativo → long | podcast (**solo HyperLiquid**: en Solana spot no hay funding) |
 | `ai_agent_rules` | reglas del AI Trading Agent (MA20/MA40, RSI, volumen) | `src/agents/trading_agent.py` |
 | `sd_zones` | zonas de oferta/demanda | `nice_funcs.supply_demand_zones()` |
 | `donchian` | breakout de N velas con stop ATR | `breakout_entry` de `bot.py` |
@@ -48,32 +114,39 @@ Cada estrategia define sus reglas **una sola vez** (`signals_xxx` en `strategies
 Para añadir una idea nueva: escribe `signals_xxx(df, p)`, crea la clase con `_make(...)` y agrégala a `STRATEGIES` (y a `OPT_GRIDS` si quieres optimizarla).
 
 ## 3. Incubate — `incubate/`
-Bot con tamaño mínimo ($10 es el mínimo de HyperLiquid). Checklist:
+Bot con tamaño mínimo ($10). Checklist:
 
 - [x] Controles de riesgo (pérdida diaria máxima, tamaño máximo, cierre de emergencia)
+- [x] **Filtro anti-rug en Solana**: no compra si la liquidez es menor a $50k, si el token se puede congelar o si los 10 mayores holders tienen más del 50%
 - [x] Estrategia del backtest (mismas reglas, vía `live_signal`)
-- [x] Entrada limit o market (`ENTRY_TYPE`)
+- [x] Entrada limit o market (`ENTRY_TYPE`; en Solana/Jupiter siempre es market, con slippage máximo de 3%)
 - [x] Revisa la posición y solo entra si no hay ninguna (`get_position()`)
 - [x] Cancela todas las órdenes antes de abrir (`cancel_all_orders()`)
 - [x] Ajuste de decimales en size y price, todo float (`round_size()` / `round_price()`)
-- [x] `open_order_deluxe()` para órdenes con stop loss y take profit
+- [x] `open_order_deluxe()` con stop loss y take profit. En Solana no existen órdenes SL en el exchange: el bot guarda el SL/TP en `sol_state.json` y vende él mismo cuando el precio los toca
 - [x] Loop `while True` con `schedule` cada minuto
 - [x] `DEBUG = False` antes de lanzar
 - [x] Lanzar con $10
 - [ ] Revisar a las pocas horas, luego cada 12 horas (`incubate/bot_log.csv`)
 
 ```bash
-python -m src.rbi.incubate.bot --cycles 300   # simulación rápida (DRY_RUN)
-python -m src.rbi.incubate.bot                # DRY_RUN en tiempo real
-python -m src.rbi.incubate.bot --testnet      # testnet de HyperLiquid
-python -m src.rbi.incubate.bot --live         # dinero real
+python -m src.rbi.incubate.bot --cycles 300               # simulación rápida
+python -m src.rbi.incubate.bot --token <MINT>             # simulado en tiempo real (Solana)
+python -m src.rbi.incubate.bot --live --token <MINT>      # dinero real (Solana / Jupiter)
+python -m src.rbi.incubate.bot --exchange hyperliquid     # HyperLiquid (no disponible en EE.UU.)
 ```
+
+**Importante para memecoins:**
+- Solo compras (no hay shorts en spot).
+- El bot paga con **USDC**, así que necesita USDC en la wallet, más un poco de SOL para las comisiones de red.
+- Si el bot está apagado, el SL/TP no se ejecuta. Déjalo corriendo, o vende a mano.
+- Los tokens de pump.fun que todavía no se graduaron pueden no tener ruta en Jupiter. En ese caso el bot registra el error y no compra.
 
 ### Conexión con el AI Trading Agent
 El bot puede pedir confirmación al agente IA del repo (mismo `TRADING_PROMPT`, ahora en `src/agents/prompts.py`) antes de cada entrada:
 
 ```bash
-python -m src.rbi.incubate.bot --strategy macd_trend --ai
+python -m src.rbi.incubate.bot --token <MINT> --strategy macd_trend --ai
 ```
 - Solo entra si la estrategia dice BUY **y** el agente dice BUY con confianza ≥ `AI_MIN_CONFIDENCE` (60%).
 - Cada decisión se guarda en `incubate/ai_decisions.csv`.
@@ -84,10 +157,4 @@ python -m src.rbi.incubate.ai_report --hours 24
   Compara el retorno 24h después de las señales que la IA aprobó vs. las que rechazó. Si las rechazadas rinden igual o mejor, apaga el filtro.
 - Requiere `ANTHROPIC_KEY` en `.env`. Modelo por defecto `claude-haiku-5-5` (cámbialo con `RBI_AI_MODEL`).
 
-Para `--live` / `--testnet` pon esto en `.env` (nunca lo subas a GitHub):
-```
-HL_SECRET_KEY=0x...          # clave privada de una API wallet de HyperLiquid
-HL_ACCOUNT_ADDRESS=0x...     # dirección de tu cuenta principal
-```
-
-> No es consejo financiero. Empieza siempre en DRY_RUN y luego en testnet.
+> No es consejo financiero. Las memecoins pueden caer a cero. Empieza siempre en simulación y con poco dinero.

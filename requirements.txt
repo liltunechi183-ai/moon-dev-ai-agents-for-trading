@@ -1,5 +1,23 @@
-backtesting
+# Basicos
+pandas
+numpy
+requests
+python-dotenv
+termcolor
 schedule
+
+# Backtest (RBI paso 2)
+backtesting
+
+# Solana + Jupiter (RBI paso 3, disponible en EE.UU.)
+solders
+
+# IA (filtro del AI Trading Agent)
+anthropic
+
+# HyperLiquid (opcional, no disponible en EE.UU.)
 hyperliquid-python-sdk
 eth-account
-anthropic
+
+# Usados por los agentes originales de src/core (opcional)
+pandas_ta

@@ -11,6 +11,8 @@ Uso:
 """
 import argparse
 
+from dotenv import load_dotenv
+
 import pandas as pd
 
 from src.rbi.agents_bridge import load_decisions
@@ -20,7 +22,12 @@ from src.rbi.data import ohlcv
 def forward_returns(dec, hours, price_source=None):
     out = []
     for coin, g in dec.groupby("coin"):
-        prices = price_source(coin) if price_source else ohlcv.fetch_hyperliquid(coin, "1h", days=60)
+        if price_source:
+            prices = price_source(coin)
+        elif len(coin) > 20:   # mint de Solana
+            prices = ohlcv.fetch_birdeye(coin, "1h", days=60)
+        else:
+            prices = ohlcv.fetch_hyperliquid(coin, "1h", days=60)
         close = prices["Close"]
         close.index = close.index.tz_localize(None) if close.index.tz else close.index
         for _, r in g.iterrows():
@@ -33,6 +40,7 @@ def forward_returns(dec, hours, price_source=None):
 
 
 def main():
+    load_dotenv()
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=int, default=24)
     args = ap.parse_args()

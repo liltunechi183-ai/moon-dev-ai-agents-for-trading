@@ -2,3 +2,4 @@ incubate/bot_log.csv
 backtest/results/
 data/cache/
 incubate/ai_decisions.csv
+incubate/sol_state.json

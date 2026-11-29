@@ -1,0 +1,4 @@
+backtesting
+schedule
+hyperliquid-python-sdk
+eth-account

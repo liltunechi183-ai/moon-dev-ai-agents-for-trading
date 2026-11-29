@@ -1,0 +1,111 @@
+"""
+RBI paso 2: BACKTEST
+
+Prueba cada estrategia con buenos datos en MULTIPLES timeframes usando backtesting.py.
+Una estrategia "pasa" solo si es rentable y estable en varios timeframes, no en uno solo.
+
+Uso:
+    python -m src.rbi.backtest.run_backtest                       # todas, datos HyperLiquid
+    python -m src.rbi.backtest.run_backtest --strategy sma_cross --coin ETH
+    python -m src.rbi.backtest.run_backtest --synthetic           # sin internet
+    python -m src.rbi.backtest.run_backtest --optimize            # busca mejores parametros
+"""
+import argparse
+import warnings
+from pathlib import Path
+
+import pandas as pd
+from backtesting import Backtest
+
+from src.rbi.backtest.strategies import STRATEGIES
+from src.rbi.data import ohlcv
+
+warnings.filterwarnings("ignore")
+RESULTS_DIR = Path(__file__).parent / "results"
+
+TIMEFRAMES = {"15m": 30, "1h": 120, "4h": 365}   # timeframe -> dias de historia
+
+# Criterios para pasar a incubacion (ajustalos a tu gusto)
+PASS_RULES = {"min_return_pct": 0, "min_sharpe": 0.5, "max_drawdown_pct": -25, "min_trades": 10}
+
+OPT_GRIDS = {
+    "sma_cross": dict(fast=range(5, 30, 5), slow=range(20, 100, 10),
+                      constraint=lambda p: p.fast < p.slow),
+    "rsi_mr": dict(oversold=range(20, 40, 5), exit_level=range(45, 75, 5)),
+    "bb_breakout": dict(n=range(10, 40, 5), k=[1.5, 2.0, 2.5]),
+}
+
+
+def get_data(coin, tf, days, synthetic):
+    if synthetic:
+        return ohlcv.synthetic(timeframe=tf, seed=sum(map(ord, tf)))
+    return ohlcv.fetch_hyperliquid(coin, tf, days)
+
+
+def run_one(name, data, cash, commission, optimize):
+    bt = Backtest(data, STRATEGIES[name], cash=cash, commission=commission,
+                  exclusive_orders=True, finalize_trades=True)
+    if optimize:
+        grid = dict(OPT_GRIDS[name])
+        constraint = grid.pop("constraint", None)
+        stats = bt.optimize(**grid, maximize="Sharpe Ratio", constraint=constraint)
+    else:
+        stats = bt.run()
+    return bt, stats
+
+
+def passed(row):
+    return (row["return_pct"] > PASS_RULES["min_return_pct"]
+            and (row["sharpe"] or 0) >= PASS_RULES["min_sharpe"]
+            and row["max_dd_pct"] >= PASS_RULES["max_drawdown_pct"]
+            and row["trades"] >= PASS_RULES["min_trades"])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--strategy", choices=list(STRATEGIES), help="por defecto: todas")
+    ap.add_argument("--coin", default="BTC")
+    ap.add_argument("--cash", type=float, default=100_000)
+    ap.add_argument("--commission", type=float, default=0.00045)  # taker fee HyperLiquid ~0.045%
+    ap.add_argument("--synthetic", action="store_true")
+    ap.add_argument("--optimize", action="store_true")
+    ap.add_argument("--plot", action="store_true", help="guarda un HTML por prueba")
+    args = ap.parse_args()
+
+    RESULTS_DIR.mkdir(exist_ok=True)
+    names = [args.strategy] if args.strategy else list(STRATEGIES)
+    rows = []
+    for name in names:
+        for tf, days in TIMEFRAMES.items():
+            data = get_data(args.coin, tf, days, args.synthetic)
+            bt, s = run_one(name, data, args.cash, args.commission, args.optimize)
+            row = {"strategy": name, "timeframe": tf, "bars": len(data),
+                   "return_pct": round(s["Return [%]"], 2),
+                   "buy_hold_pct": round(s["Buy & Hold Return [%]"], 2),
+                   "sharpe": round(s["Sharpe Ratio"], 2) if pd.notna(s["Sharpe Ratio"]) else None,
+                   "max_dd_pct": round(s["Max. Drawdown [%]"], 2),
+                   "win_rate": round(s["Win Rate [%]"], 1) if pd.notna(s["Win Rate [%]"]) else None,
+                   "trades": int(s["# Trades"]),
+                   "params": str(s._strategy)}
+            row["pass"] = passed(row)
+            rows.append(row)
+            if args.plot:
+                bt.plot(filename=str(RESULTS_DIR / f"{name}_{args.coin}_{tf}.html"), open_browser=False)
+
+    df = pd.DataFrame(rows)
+    out = RESULTS_DIR / f"summary_{args.coin}{'_synthetic' if args.synthetic else ''}.csv"
+    df.to_csv(out, index=False)
+    pd.set_option("display.width", 200)
+    pd.set_option("display.float_format", "{:.2f}".format)
+    print(df.drop(columns="params").to_string(index=False))
+    print(f"\nResultados guardados en {out}")
+
+    print("\n=== Veredicto (debe pasar en >= 2 de 3 timeframes) ===")
+    for name, g in df.groupby("strategy"):
+        ok = g["pass"].sum()
+        verdict = "PASA -> incubar con tamaño minimo" if ok >= 2 else "NO PASA -> volver a research"
+        print(f"{name:<14} {ok}/{len(g)} timeframes  {verdict}")
+
+
+if __name__ == "__main__":
+    main()

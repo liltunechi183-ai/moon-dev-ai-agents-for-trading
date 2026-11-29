@@ -1,0 +1,5 @@
+id,name,source,hypothesis,status,notes
+1,SMA Crossover,Libro: Trend Following (Covel),Cuando la SMA rapida cruza encima de la lenta el precio sigue subiendo,backtest,Estrategia base de ejemplo
+2,RSI Mean Reversion,Google Scholar: mean reversion crypto,RSI < 30 tiende a rebotar en mercados laterales,backtest,
+3,Bollinger Breakout,YouTube / podcasts de traders,Cierre fuera de la banda superior con volumen = continuacion,backtest,
+4,Funding rate extremo,Podcast,Funding muy positivo anticipa correcciones,idea,Necesita datos de funding

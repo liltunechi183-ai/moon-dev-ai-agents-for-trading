@@ -31,7 +31,21 @@ python -m src.rbi.backtest.run_backtest                  # todas las estrategias
 python -m src.rbi.backtest.run_backtest --coin ETH --strategy sma_cross --optimize --plot
 python -m src.rbi.backtest.run_backtest --synthetic      # probar sin internet
 ```
-Para añadir una idea nueva: crea una clase en `strategies.py`, agrégala a `STRATEGIES` y a `live_signal()`.
+### Estrategias incluidas
+| clave | idea | de dónde sale |
+|---|---|---|
+| `sma_cross` | cruce de medias | libros trend following |
+| `rsi_mr` | reversión con RSI | papers de mean reversion |
+| `bb_breakout` | ruptura de Bollinger | videos / podcasts |
+| `funding_fade` | funding extremo negativo → long | podcast (usa funding de HyperLiquid) |
+| `ai_agent_rules` | reglas del AI Trading Agent (MA20/MA40, RSI, volumen) | `src/agents/trading_agent.py` |
+| `sd_zones` | zonas de oferta/demanda | `nice_funcs.supply_demand_zones()` |
+| `donchian` | breakout de N velas con stop ATR | `breakout_entry` de `bot.py` |
+| `macd_trend` | MACD a favor de la EMA 200 | análisis técnico clásico |
+
+Cada estrategia define sus reglas **una sola vez** (`signals_xxx` en `strategies.py`). El backtest y el bot usan la misma función, así que lo que pruebas es lo que corre en vivo.
+
+Para añadir una idea nueva: escribe `signals_xxx(df, p)`, crea la clase con `_make(...)` y agrégala a `STRATEGIES` (y a `OPT_GRIDS` si quieres optimizarla).
 
 ## 3. Incubate — `incubate/`
 Bot con tamaño mínimo ($10 es el mínimo de HyperLiquid). Checklist:
@@ -54,6 +68,21 @@ python -m src.rbi.incubate.bot                # DRY_RUN en tiempo real
 python -m src.rbi.incubate.bot --testnet      # testnet de HyperLiquid
 python -m src.rbi.incubate.bot --live         # dinero real
 ```
+
+### Conexión con el AI Trading Agent
+El bot puede pedir confirmación al agente IA del repo (mismo `TRADING_PROMPT`, ahora en `src/agents/prompts.py`) antes de cada entrada:
+
+```bash
+python -m src.rbi.incubate.bot --strategy macd_trend --ai
+```
+- Solo entra si la estrategia dice BUY **y** el agente dice BUY con confianza ≥ `AI_MIN_CONFIDENCE` (60%).
+- Cada decisión se guarda en `incubate/ai_decisions.csv`.
+- Para saber si la IA ayuda de verdad:
+```bash
+python -m src.rbi.incubate.ai_report --hours 24
+```
+  Compara el retorno 24h después de las señales que la IA aprobó vs. las que rechazó. Si las rechazadas rinden igual o mejor, apaga el filtro.
+- Requiere `ANTHROPIC_KEY` en `.env`. Modelo por defecto `claude-haiku-5-5` (cámbialo con `RBI_AI_MODEL`).
 
 Para `--live` / `--testnet` pon esto en `.env` (nunca lo subas a GitHub):
 ```

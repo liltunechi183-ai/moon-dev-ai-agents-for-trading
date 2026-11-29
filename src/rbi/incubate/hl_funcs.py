@@ -52,8 +52,18 @@ class HyperLiquid:
         candles = self.info.candles_snapshot(coin, timeframe, end - bars * tf_ms, end)
         df = pd.DataFrame(candles)
         df.index = pd.to_datetime(df["t"], unit="ms")
-        return df.rename(columns={"o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"})[
+        df = df.rename(columns={"o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"})[
             ["Open", "High", "Low", "Close", "Volume"]].astype(float)
+        try:  # funding para la estrategia funding_fade
+            from src.rbi.data.ohlcv import add_funding
+            f = pd.DataFrame(self.info.funding_history(coin, end - bars * tf_ms - 30 * 86_400_000, end))
+            if not f.empty:
+                fs = pd.Series(f["fundingRate"].astype(float).values,
+                               index=pd.to_datetime(f["time"], unit="ms"), name="Funding")
+                df = add_funding(df, fs)
+        except Exception:
+            pass
+        return df
 
     def get_account_value(self):
         return float(self.info.user_state(self.address)["marginSummary"]["accountValue"])

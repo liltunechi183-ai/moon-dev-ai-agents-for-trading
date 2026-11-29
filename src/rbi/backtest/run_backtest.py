@@ -33,6 +33,11 @@ OPT_GRIDS = {
                       constraint=lambda p: p.fast < p.slow),
     "rsi_mr": dict(oversold=range(20, 40, 5), exit_level=range(45, 75, 5)),
     "bb_breakout": dict(n=range(10, 40, 5), k=[1.5, 2.0, 2.5]),
+    "funding_fade": dict(lookback=[72, 168, 336], z_entry=[1.5, 2.0, 2.5], z_exit=[0.0, 1.0]),
+    "ai_agent_rules": dict(vol_mult=[1.0, 1.2, 1.5], rsi_lo=[45, 50, 55], rsi_exit=[70, 75, 80]),
+    "sd_zones": dict(window=[24, 48, 96], zone_pct=[0.05, 0.1, 0.2], sl_pct=[0.02, 0.03, 0.05]),
+    "donchian": dict(entry_n=[20, 40, 55], exit_n=[10, 20], atr_mult=[1.5, 2.0, 3.0]),
+    "macd_trend": dict(fast=[8, 12], slow=[21, 26], trend=[100, 200]),
 }
 
 
@@ -82,7 +87,7 @@ def main():
             row = {"strategy": name, "timeframe": tf, "bars": len(data),
                    "return_pct": round(s["Return [%]"], 2),
                    "buy_hold_pct": round(s["Buy & Hold Return [%]"], 2),
-                   "sharpe": round(s["Sharpe Ratio"], 2) if pd.notna(s["Sharpe Ratio"]) else None,
+                   "sharpe": round(s["Sharpe Ratio"], 2) if pd.notna(s["Sharpe Ratio"]) and abs(s["Sharpe Ratio"]) < 100 else None,
                    "max_dd_pct": round(s["Max. Drawdown [%]"], 2),
                    "win_rate": round(s["Win Rate [%]"], 1) if pd.notna(s["Win Rate [%]"]) else None,
                    "trades": int(s["# Trades"]),

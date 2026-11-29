@@ -1,5 +1,9 @@
 id,name,source,hypothesis,status,notes
-1,SMA Crossover,Libro: Trend Following (Covel),Cuando la SMA rapida cruza encima de la lenta el precio sigue subiendo,backtest,Estrategia base de ejemplo
-2,RSI Mean Reversion,Google Scholar: mean reversion crypto,RSI < 30 tiende a rebotar en mercados laterales,backtest,
-3,Bollinger Breakout,YouTube / podcasts de traders,Cierre fuera de la banda superior con volumen = continuacion,backtest,
-4,Funding rate extremo,Podcast,Funding muy positivo anticipa correcciones,idea,Necesita datos de funding
+1,SMA Crossover,Libro: Trend Following (Covel),Cuando la SMA rapida cruza encima de la lenta el precio sigue subiendo,backtest,strategy=sma_cross
+2,RSI Mean Reversion,Google Scholar: mean reversion crypto,RSI < 30 tiende a rebotar en mercados laterales,backtest,strategy=rsi_mr
+3,Bollinger Breakout,YouTube / podcasts de traders,Cierre fuera de la banda superior = continuacion,backtest,strategy=bb_breakout
+4,Funding rate extremo,Podcast,Funding muy negativo = shorts amontonados -> rebote,backtest,strategy=funding_fade (usa fundingHistory de HyperLiquid)
+5,Reglas del AI Trading Agent,src/agents/trading_agent.py,Precio > MA20 > MA40 + RSI 50-70 + volumen alto = long,backtest,strategy=ai_agent_rules
+6,Zonas oferta/demanda,nice_funcs.supply_demand_zones,Comprar en zona de demanda y vender en zona de oferta,backtest,strategy=sd_zones
+7,Breakout Donchian,bot.py breakout_entry,Romper el maximo de N velas = continuacion; stop con ATR,backtest,strategy=donchian
+8,MACD a favor de tendencia,Libros de analisis tecnico,Cruce de MACD solo cuando precio > EMA200,backtest,strategy=macd_trend

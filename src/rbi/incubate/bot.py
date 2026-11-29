@@ -13,11 +13,13 @@ Checklist implementado:
   [x] DEBUG -> volver a normal (DRY_RUN / DEBUG abajo)
   [x] Lanzar con tamaño minimo ($10 es el minimo de HyperLiquid)
   [ ] Revisar a las primeras horas, luego cada 12 horas (eso lo haces tu; el bot loguea en bot_log.csv)
+  [x] Opcional: confirmar cada entrada con el AI Trading Agent (AI_CONFIRM)
 
 Uso:
     python -m src.rbi.incubate.bot                 # DRY_RUN (simulado), por defecto
     python -m src.rbi.incubate.bot --live          # dinero real: requiere HL_SECRET_KEY en .env
     python -m src.rbi.incubate.bot --once          # un solo ciclo (para probar)
+    python -m src.rbi.incubate.bot --strategy donchian --ai   # otra estrategia + filtro IA
 """
 import argparse
 import csv
@@ -27,7 +29,8 @@ from pathlib import Path
 
 import schedule
 
-from src.rbi.backtest.strategies import live_signal
+from src.rbi import agents_bridge
+from src.rbi.backtest.strategies import STRATEGIES, live_signal
 from src.rbi.incubate.hl_funcs import MIN_ORDER_USD, HyperLiquid, PaperExchange
 
 # ===================== CONFIG =====================
@@ -41,6 +44,10 @@ LIMIT_OFFSET_PCT = 0.0005       # limit un poco por debajo del precio para ser m
 SL_PCT = 0.03                   # stop loss obligatorio
 TP_PCT = 0.06                   # take profit (None para desactivar)
 RUN_EVERY_SECONDS = 60          # loop cada minuto
+
+# ---- AI Trading Agent (src/agents/trading_agent.py) como filtro ----
+AI_CONFIRM = False              # True = antes de entrar, el agente IA tambien debe decir BUY
+AI_MIN_CONFIDENCE = 60          # confianza minima (%) del agente para aceptar la entrada
 
 # ---- controles de riesgo ----
 MAX_USD_SIZE = 50               # nunca mas que esto aunque cambies USD_SIZE por error
@@ -90,7 +97,7 @@ def bot_cycle(ex, risk):
     try:
         pos = ex.get_position(COIN)
         df = ex.get_ohlcv(COIN, TIMEFRAME, bars=200)
-        signal = live_signal(STRATEGY, df["Close"], STRATEGY_PARAMS)
+        signal = live_signal(STRATEGY, df, STRATEGY_PARAMS)
         price = ex.get_price(COIN)
         if DEBUG:
             print(f"[debug] price={price} pos={pos} signal={signal}")
@@ -113,6 +120,15 @@ def bot_cycle(ex, risk):
             return
         if not risk.can_open():
             return
+        if AI_CONFIRM:
+            ai = agents_bridge.ask_agent(COIN, df)
+            ok = ai["action"] == "BUY" and ai["confidence"] >= AI_MIN_CONFIDENCE
+            agents_bridge.record_decision(COIN, price, STRATEGY, signal, ai, ok)
+            if not ok:
+                log("ai_veto", detail=f"agente={ai['action']} {ai['confidence']}% "
+                                      f"({ai['reasoning'][:80]!r})")
+                return
+            log("ai_ok", detail=f"agente=BUY {ai['confidence']}%")
 
         ex.cancel_all_orders(COIN)                       # limpiar antes de abrir
         entry = price * (1 - LIMIT_OFFSET_PCT) if ENTRY_TYPE == "limit" else None
@@ -144,12 +160,20 @@ def make_paper_feed():
 
 
 def main():
+    global STRATEGY, COIN, AI_CONFIRM
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="opera con dinero real")
     ap.add_argument("--testnet", action="store_true")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--cycles", type=int, default=0, help="solo DRY_RUN: N ciclos rapidos y salir")
+    ap.add_argument("--strategy", choices=list(STRATEGIES), help=f"por defecto: {STRATEGY}")
+    ap.add_argument("--coin")
+    ap.add_argument("--ai", action="store_true", help="activa AI_CONFIRM")
     args = ap.parse_args()
+
+    STRATEGY = args.strategy or STRATEGY
+    COIN = args.coin or COIN
+    AI_CONFIRM = AI_CONFIRM or args.ai
 
     if args.live or args.testnet:
         from dotenv import load_dotenv
@@ -159,7 +183,7 @@ def main():
     else:
         feed = make_paper_feed()
         ex = PaperExchange(feed)
-        log("start", detail=f"DRY_RUN {COIN} {STRATEGY} ${USD_SIZE}")
+        log("start", detail=f"DRY_RUN {COIN} {STRATEGY} ${USD_SIZE} AI={AI_CONFIRM}")
 
     risk = RiskManager(ex)
 

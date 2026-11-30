@@ -54,11 +54,21 @@ from eth_account.signers.local import LocalAccount
 # project root so we can import the Moon Dev API and nice funcs 🌙
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..')))
-from bots.hyperliquid import nice_funcs as n
 from api import MoonDevAPI
 
 colorama.init(autoreset=True)
 load_dotenv()
+
+# ---- where we TRADE (the whale is always READ from Hyperliquid) ----
+# 'hyperliquid' = trade perps on Hyperliquid (not available to US persons)
+# 'coinbase'    = trade BTC spot on Coinbase Advanced (US-friendly,
+#                 long only: we only shadow LONG whales)
+EXCHANGE = os.getenv('WHALE_SHADOW_EXCHANGE', 'hyperliquid').lower()
+if EXCHANGE == 'coinbase':
+    from bots.coinbase import nice_funcs as n
+else:
+    from bots.hyperliquid import nice_funcs as n
+CAN_SHORT = getattr(n, 'CAN_SHORT', True)
 
 
 # ===================== MOON DEV CONFIG 🌙 =====================
@@ -118,9 +128,18 @@ HYPER_LIQUID_KEY = os.getenv('HYPER_LIQUID_KEY')
 
 
 api = MoonDevAPI()
-account: LocalAccount = (
-    eth_account.Account.from_key(HYPER_LIQUID_KEY)
-    if HYPER_LIQUID_KEY else None)
+def make_account():
+    """Signer for the exchange we trade on (None in paper mode)"""
+    if EXCHANGE == 'coinbase':
+        if os.getenv('COINBASE_API_KEY') and os.getenv('COINBASE_API_SECRET'):
+            return n.make_client()
+        return None
+    if HYPER_LIQUID_KEY:
+        return eth_account.Account.from_key(HYPER_LIQUID_KEY)
+    return None
+
+
+account = make_account()
 
 # everything the bot remembers between loops - Moon Dev 🌙
 STATE = {
@@ -212,6 +231,8 @@ def find_whale():
     candidates = []
     for side, rows in (('long', book.get('longs', [])),
                        ('short', book.get('shorts', []))):
+        if side == 'short' and not CAN_SHORT:
+            continue  # spot can't short, so we only shadow long whales
         for p in rows:
             value = abs(float(p.get('value', 0)))
             if value < WHALE_MIN_VALUE:
@@ -639,16 +660,24 @@ def startup_checks():
           f'SL {STOP_LOSS_PCT}% | max hold {MAX_HOLD_HOURS}h')
     print(f'{Fore.CYAN}🚨 whale closes {WHALE_CLOSE_TRIGGER_PCT}% '
           f'-> we are out')
-    print(f'{Fore.CYAN}💰 size: ${POSITION_SIZE_USD} margin '
-          f'x {LEVERAGE} = ${POSITION_SIZE_USD * LEVERAGE} notional')
+    if CAN_SHORT:
+        print(f'{Fore.CYAN}💰 size: ${POSITION_SIZE_USD} margin '
+              f'x {LEVERAGE} = ${POSITION_SIZE_USD * LEVERAGE} notional')
+    else:
+        print(f'{Fore.CYAN}💰 size: ${POSITION_SIZE_USD} of spot {SYMBOL} '
+              f'(no leverage on spot)')
+    print(f'{Fore.CYAN}🏦 trading on: {EXCHANGE}'
+          f"{'' if CAN_SHORT else ' (spot, long whales only)'}")
     print(f'{Fore.CYAN}📡 positions feed: '
           f"{'Moon Dev API' if api.use_moondev else 'free Hyperliquid scan'}"
           f' | fills feed: {FILLS_SOURCE}')
     print(Fore.MAGENTA + '=' * 60 + Style.RESET_ALL)
 
     if not DRY_RUN:
-        if not HYPER_LIQUID_KEY:
-            print(f'{Fore.RED}❌ Moon Dev: no HYPER_LIQUID_KEY in .env, '
+        if account is None:
+            need = ('COINBASE_API_KEY / COINBASE_API_SECRET'
+                    if EXCHANGE == 'coinbase' else 'HYPER_LIQUID_KEY')
+            print(f'{Fore.RED}❌ Moon Dev: no {need} in .env, '
                   f'cannot trade live')
             sys.exit(1)
         in_pos, size, entry_px, _ = our_position()

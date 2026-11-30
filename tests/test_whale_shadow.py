@@ -72,3 +72,53 @@ def test_take_profit_and_knife(tmp_path, monkeypatch):
     assert ws.STATE['phase'] == 'HUNT'
     assert 'TAKE PROFIT' in open(tmp_path / 'log.csv').read()
 
+
+
+def test_coinbase_executor_tracks_only_its_own_btc(tmp_path, monkeypatch):
+    from bots.coinbase import nice_funcs as cb
+    monkeypatch.setattr(cb, 'POSITION_FILE', str(tmp_path / 'pos.json'))
+    monkeypatch.setattr(cb, 'ask_bid', lambda s: (100_010.0, 100_000.0, [[], []]))
+
+    class FakeClient:
+        def __init__(self):
+            self.orders = {}
+
+        def _fill(self, side, base_size):
+            oid = f'o{len(self.orders)}'
+            self.orders[oid] = {'status': 'FILLED', 'filled_size': base_size,
+                                'average_filled_price': '100005'}
+            return {'success': True, 'success_response': {'order_id': oid}}
+
+        def market_order_buy(self, client_order_id, product_id, base_size):
+            assert product_id == 'BTC-USD'
+            return self._fill('BUY', base_size)
+
+        def market_order_sell(self, client_order_id, product_id, base_size):
+            return self._fill('SELL', base_size)
+
+        def get_order(self, oid):
+            return {'order': self.orders[oid]}
+
+        def list_orders(self, order_status):
+            return {'orders': []}
+
+    c = FakeClient()
+    lev, size = cb.adjust_leverage_usd_size('BTC', 10, 3, c)
+    assert lev == 1 and abs(size - 10 / 100_010) < 1e-8
+    cb.limit_order('BTC', True, size, 100_010, False, c)
+    _, in_pos, sz, _, entry, _, long = cb.get_position('BTC', c)
+    assert in_pos and long is True and abs(entry - 100005) < 1e-6 and abs(sz - size) < 1e-8
+    cb.limit_order('BTC', False, 5.0, 100_000, True, c)  # never sells more than it bought
+    assert float(c.orders['o1']['filled_size']) <= size + 1e-8
+    assert cb.get_position('BTC', c)[1] is False
+
+
+def test_coinbase_mode_skips_short_whales(tmp_path, monkeypatch):
+    world = setup(tmp_path, monkeypatch)
+    book = ws.api.get_positions_all()
+    book['symbols']['BTC']['shorts'] = [dict(book['symbols']['BTC']['longs'][0],
+                                             address='0xshort', value=90_000_000)]
+    monkeypatch.setattr(ws, 'CAN_SHORT', False)
+    assert ws.find_whale()['address'] == ADDR      # the $90M short is ignored
+    monkeypatch.setattr(ws, 'CAN_SHORT', True)
+    assert ws.find_whale()['address'] == '0xshort'

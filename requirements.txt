@@ -3,3 +3,4 @@
 hyperliquid-python-sdk
 eth-account
 colorama
+coinbase-advanced-py

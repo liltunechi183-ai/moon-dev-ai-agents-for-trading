@@ -57,3 +57,4 @@ ohlcv_data/
 **/ohlcv_data/
 trading_history/
 **/trading_history/whale_shadow_log.csv
+coinbase_position.json

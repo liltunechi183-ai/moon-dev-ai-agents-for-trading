@@ -53,7 +53,8 @@ def ask_agent(coin, df, client=None):
     try:
         if client is None:
             import anthropic
-            key = os.getenv("ANTHROPIC_KEY") or os.getenv("ANTHROPIC_API_KEY")
+            from src.rbi.incubate.sol_funcs import env
+            key = env("ANTHROPIC_KEY") or env("ANTHROPIC_API_KEY")
             if not key:
                 raise RuntimeError("ANTHROPIC_KEY no esta en .env")
             client = anthropic.Anthropic(api_key=key)

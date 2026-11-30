@@ -94,18 +94,22 @@ def fetch_hyperliquid(coin="BTC", timeframe="1h", days=60, use_cache=True, fundi
     return df
 
 
-def fetch_birdeye(mint, timeframe="1h", days=30, use_cache=True):
-    """Velas de un token de Solana (pump.fun, etc.) desde Birdeye. Necesita BIRDEYE_API_KEY."""
-    from src.rbi.incubate.sol_funcs import birdeye_ohlcv
+def fetch_solana(mint, timeframe="1h", days=30, use_cache=True):
+    """Velas de un token de Solana (pump.fun, etc.). GeckoTerminal gratis por defecto,
+    Birdeye si hay BIRDEYE_API_KEY. El plan gratis de GeckoTerminal da max 180 dias."""
+    from src.rbi.incubate.sol_funcs import sol_ohlcv
     CACHE_DIR.mkdir(exist_ok=True)
     cache = CACHE_DIR / f"sol_{mint[:8]}_{timeframe}_{days}d.csv"
     if use_cache and cache.exists() and time.time() - cache.stat().st_mtime < 3600:
         return load_csv(cache)
     end = int(time.time())
-    df = birdeye_ohlcv(mint, timeframe, start_s=end - days * 86400, end_s=end)
+    df = sol_ohlcv(mint, timeframe, start_s=end - days * 86400, end_s=end)
     df = df[df["Close"] > 0]
     df.to_csv(cache)
     return df
+
+
+fetch_birdeye = fetch_solana   # nombre anterior
 
 
 def load_csv(path):

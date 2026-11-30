@@ -160,19 +160,22 @@ def bot_cycle(ex, risk):
         log("error", detail=repr(e))
 
 
-def make_paper_feed():
-    """En DRY_RUN intenta datos reales (Birdeye en Solana, HyperLiquid si no);
-    si no hay red o API key, usa datos sinteticos que avanzan una vela por ciclo."""
+def make_paper_feed(synthetic=False):
+    """En DRY_RUN intenta datos reales (GeckoTerminal/Birdeye en Solana, HyperLiquid si no);
+    si no hay red, o si synthetic=True (simulacion rapida --cycles), usa datos sinteticos
+    que avanzan una vela por ciclo."""
     from src.rbi.data import ohlcv
     try:
+        if synthetic:
+            raise RuntimeError("simulacion rapida (--cycles)")
         if EXCHANGE == "solana":
-            from src.rbi.incubate.sol_funcs import birdeye_ohlcv
-            birdeye_ohlcv(COIN, TIMEFRAME, bars=200)
-            return lambda coin: birdeye_ohlcv(coin, TIMEFRAME, bars=200)
+            from src.rbi.incubate.sol_funcs import sol_ohlcv
+            sol_ohlcv(COIN, TIMEFRAME, bars=200)
+            return lambda coin: sol_ohlcv(coin, TIMEFRAME, bars=200)
         ohlcv.fetch_hyperliquid(COIN, TIMEFRAME, days=10, use_cache=False)
         return lambda coin: ohlcv.fetch_hyperliquid(coin, TIMEFRAME, days=10)
     except Exception as e:
-        print(f"(sin datos reales: {e!r} -> usando datos sinteticos)")
+        print(f"(datos de prueba: {e})")
         data = ohlcv.synthetic(n=5000, timeframe=TIMEFRAME)
         state = {"i": 200}
 
@@ -213,7 +216,7 @@ def main():
         ex = HyperLiquid(testnet=args.testnet)
         log("start", detail=f"LIVE{' TESTNET' if args.testnet else ''} {COIN} {STRATEGY} ${USD_SIZE}")
     else:
-        feed = make_paper_feed()
+        feed = make_paper_feed(synthetic=bool(args.cycles))
         ex = PaperExchange(feed)
         log("start", detail=f"DRY_RUN {EXCHANGE} {COIN} {STRATEGY} ${USD_SIZE} AI={AI_CONFIRM}")
 

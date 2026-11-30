@@ -5,7 +5,7 @@ Prueba cada estrategia con buenos datos en MULTIPLES timeframes usando backtesti
 Una estrategia "pasa" solo si es rentable y estable en varios timeframes, no en uno solo.
 
 Uso:
-    python -m src.rbi.backtest.run_backtest --token <MINT>        # token de Solana (Birdeye)
+    python -m src.rbi.backtest.run_backtest --token <MINT>        # token de Solana (GeckoTerminal gratis)
     python -m src.rbi.backtest.run_backtest                       # todas, datos HyperLiquid
     python -m src.rbi.backtest.run_backtest --strategy sma_cross --coin ETH
     python -m src.rbi.backtest.run_backtest --synthetic           # sin internet
@@ -47,7 +47,7 @@ def get_data(coin, tf, days, synthetic, token=None):
     if synthetic:
         return ohlcv.synthetic(timeframe=tf, seed=sum(map(ord, tf)))
     if token:
-        return ohlcv.fetch_birdeye(token, tf, days)
+        return ohlcv.fetch_solana(token, tf, days)
     return ohlcv.fetch_hyperliquid(coin, tf, days)
 
 
@@ -74,7 +74,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--strategy", choices=list(STRATEGIES), help="por defecto: todas")
     ap.add_argument("--coin", default="BTC", help="HyperLiquid")
-    ap.add_argument("--token", help="Solana: mint del token (datos de Birdeye, necesita BIRDEYE_API_KEY)")
+    ap.add_argument("--token", help="Solana: mint del token (datos gratis de GeckoTerminal)")
     ap.add_argument("--cash", type=float, default=100_000)
     ap.add_argument("--commission", type=float, default=None,
                     help="por lado. Defecto: 0.00045 HyperLiquid, 0.005 Solana (fees+slippage memecoins)")
@@ -99,7 +99,7 @@ def main():
                 data = get_data(args.coin, tf, days, args.synthetic, args.token)
             except Exception as e:
                 raise SystemExit(f"No pude bajar datos ({e}).\n"
-                                 "- Solana: pon BIRDEYE_API_KEY en tu archivo .env\n"
+                                 "- Solana: revisa la direccion del token y tu internet (GeckoTerminal)\n"
                                  "- Sin internet/keys: usa --synthetic para probar")
             if len(data) < 100:
                 print(f"{name} {tf}: solo {len(data)} velas, se salta (token muy nuevo?)")
@@ -119,6 +119,8 @@ def main():
                 bt.plot(filename=str(RESULTS_DIR / f"{name}_{label}_{tf}.html"), open_browser=False)
 
     df = pd.DataFrame(rows)
+    if df.empty:
+        raise SystemExit("No hubo suficientes velas para ninguna prueba. Prueba otro token o --synthetic.")
     out = RESULTS_DIR / f"summary_{label}{'_synthetic' if args.synthetic else ''}.csv"
     df.to_csv(out, index=False)
     pd.set_option("display.width", 200)

@@ -3,7 +3,8 @@ Solana + Jupiter para el bot de incubacion (misma interfaz que HyperLiquid en hl
 
 Opera tokens de Solana (incluidos los de pump.fun / los que ves en Fomo) desde TU wallet:
   - Compra/venta: Jupiter Swap API (/swap/v1/quote + /swap/v1/swap), pagando con USDC
-  - Precios y velas: Birdeye
+  - Precios, velas y seguridad: GeckoTerminal (GRATIS, sin API key). Si pones
+    BIRDEYE_API_KEY en .env usa Birdeye en su lugar (de pago).
   - Balances: RPC de Solana
   - Stop loss / take profit: en Solana no existen ordenes SL en el exchange, asi que el bot
     los guarda en sol_state.json y vende el mismo cuando el precio los toca (cada ciclo).
@@ -11,7 +12,7 @@ Opera tokens de Solana (incluidos los de pump.fun / los que ves en Fomo) desde T
 
 Variables en .env (en TU computadora, nunca las compartas):
   SOLANA_PRIVATE_KEY=...   clave base58 de una wallet NUEVA solo para el bot, con poco dinero
-  BIRDEYE_API_KEY=...      datos de precios (birdeye.so)
+  BIRDEYE_API_KEY=...      opcional, de pago (birdeye.so). Sin ella usa GeckoTerminal gratis
   RPC_ENDPOINT=...         opcional (Helius, QuickNode...). Por defecto el RPC publico
   JUPITER_API_KEY=...      opcional (gratis en portal.jup.ag). Sin ella usa el endpoint publico limitado
 """
@@ -35,13 +36,19 @@ MIN_LIQUIDITY_USD = 50_000
 MAX_TOP10_HOLDER_PCT = 50         # si los 10 mayores tienen mas del 50%, no comprar
 SLIPPAGE_BPS = 300                # 3% maximo de slippage en memecoins
 
+def env(name):
+    """Lee una variable de .env ignorando las de ejemplo ("your_..._here") o vacias."""
+    v = (os.getenv(name) or "").strip()
+    return None if not v or v.lower().startswith("your_") else v
+
+
 _BIRDEYE_TF = {"1m": "1m", "5m": "5m", "15m": "15m", "1h": "1H", "4h": "4H", "1d": "1D"}
 _TF_SEC = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 
 
 # ------------------------- Birdeye (sin wallet) -------------------------
 def birdeye_get(path, params, api_key=None):
-    key = api_key or os.getenv("BIRDEYE_API_KEY")
+    key = api_key or env("BIRDEYE_API_KEY")
     if not key:
         raise RuntimeError("BIRDEYE_API_KEY no esta en .env")
     r = requests.get(f"{BIRDEYE_URL}{path}", params=params, timeout=15,
@@ -77,8 +84,8 @@ def birdeye_price(mint, api_key=None):
     return float(birdeye_get("/defi/price", {"address": mint}, api_key)["value"])
 
 
-def token_safety(mint, api_key=None):
-    """(ok, motivo). Rechaza tokens con poca liquidez, congelables o muy concentrados."""
+def birdeye_safety(mint, api_key=None):
+    """(ok, motivo) con datos de Birdeye."""
     try:
         ov = birdeye_get("/defi/token_overview", {"address": mint}, api_key)
         liq = float(ov.get("liquidity") or 0)
@@ -95,18 +102,55 @@ def token_safety(mint, api_key=None):
         return False, f"no se pudo verificar: {e!r}"  # si no se puede verificar, no comprar
 
 
+# ------------------------- proveedor de datos -------------------------
+def use_birdeye():
+    return bool(env("BIRDEYE_API_KEY"))
+
+
+def sol_ohlcv(mint, timeframe="1h", start_s=None, end_s=None, bars=None):
+    if use_birdeye():
+        return birdeye_ohlcv(mint, timeframe, start_s, end_s, bars)
+    from src.rbi.data.solana_data import gt_ohlcv
+    return gt_ohlcv(mint, timeframe, start_s, end_s, bars)
+
+
+_price_cache = {}
+
+
+def sol_price(mint, max_age=20):
+    """Precio en USD (cacheado 20s para no gastar el limite de llamadas)."""
+    hit = _price_cache.get(mint)
+    if hit and time.time() - hit[1] < max_age:
+        return hit[0]
+    if use_birdeye():
+        px = birdeye_price(mint)
+    else:
+        from src.rbi.data.solana_data import gt_price
+        px = gt_price(mint)
+    _price_cache[mint] = (px, time.time())
+    return px
+
+
+def token_safety(mint):
+    """(ok, motivo). Rechaza tokens con poca liquidez, congelables, minteables o muy concentrados."""
+    if use_birdeye():
+        return birdeye_safety(mint)
+    from src.rbi.data.solana_data import gt_safety
+    return gt_safety(mint, MIN_LIQUIDITY_USD, MAX_TOP10_HOLDER_PCT)
+
+
 # ------------------------- exchange -------------------------
 class SolanaJupiter:
     def __init__(self, private_key=None, rpc_url=None, jupiter_key=None):
         from solders.keypair import Keypair
 
-        pk = private_key or os.getenv("SOLANA_PRIVATE_KEY")
+        pk = private_key or env("SOLANA_PRIVATE_KEY")
         if not pk:
             raise RuntimeError("SOLANA_PRIVATE_KEY no esta en .env")
         self.keypair = Keypair.from_base58_string(pk.strip())
         self.address = str(self.keypair.pubkey())
-        self.rpc_url = rpc_url or os.getenv("RPC_ENDPOINT") or "https://api.mainnet-beta.solana.com"
-        self.jup_key = jupiter_key or os.getenv("JUPITER_API_KEY")
+        self.rpc_url = rpc_url or env("RPC_ENDPOINT") or "https://api.mainnet-beta.solana.com"
+        self.jup_key = jupiter_key or env("JUPITER_API_KEY")
         self.jup_url = "https://api.jup.ag/swap/v1" if self.jup_key else "https://lite-api.jup.ag/swap/v1"
         self.state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
         self._decimals = {USDC_MINT: USDC_DECIMALS}
@@ -140,10 +184,10 @@ class SolanaJupiter:
 
     # ---------- datos ----------
     def get_price(self, coin):
-        return birdeye_price(coin)
+        return sol_price(coin)
 
     def get_ohlcv(self, coin, timeframe="1h", bars=200):
-        return birdeye_ohlcv(coin, timeframe, bars=bars)
+        return sol_ohlcv(coin, timeframe, bars=bars)
 
     def token_balance(self, mint):
         """(cantidad_ui, cantidad_raw, decimales) del token en la wallet."""

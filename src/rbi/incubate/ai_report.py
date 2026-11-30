@@ -25,7 +25,7 @@ def forward_returns(dec, hours, price_source=None):
         if price_source:
             prices = price_source(coin)
         elif len(coin) > 20:   # mint de Solana
-            prices = ohlcv.fetch_birdeye(coin, "1h", days=60)
+            prices = ohlcv.fetch_solana(coin, "1h", days=60)
         else:
             prices = ohlcv.fetch_hyperliquid(coin, "1h", days=60)
         close = prices["Close"]

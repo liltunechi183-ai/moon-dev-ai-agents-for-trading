@@ -40,32 +40,33 @@ python -m src.rbi.backtest.run_backtest --synthetic
 python -m src.rbi.incubate.bot --cycles 300
 ```
 
-**4. Crea tu archivo `.env` con tus claves.** Copia la plantilla y ábrela para editarla:
+**4. Backtest con datos reales, gratis.** Los datos vienen de **GeckoTerminal**: no necesitas cuenta, clave ni tarjeta. Copia el "mint" / contract address del token en pump.fun, Dexscreener o GeckoTerminal:
+```bash
+python -m src.rbi.backtest.run_backtest --token 9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump
+```
+El plan gratis de GeckoTerminal da hasta 180 días de historia y unas 30 consultas por minuto. Si se pasa del límite, el programa espera solo y reintenta.
+
+**5. Bot simulado con precios reales** (no gasta dinero):
+```bash
+python -m src.rbi.incubate.bot --token <MINT> --strategy <la que pasó el backtest>
+```
+
+**6. Para dinero real: crea tu archivo `.env`.** Copia la plantilla y ábrela para editarla:
 ```bash
 cp ".env example" .env
 open -e .env
 ```
 | Variable | ¿Para qué? | ¿Dónde se consigue? | ¿Obligatoria? |
 |---|---|---|---|
-| `BIRDEYE_API_KEY` | precios y velas de tokens Solana | birdeye.so → API | sí, para datos reales |
 | `SOLANA_PRIVATE_KEY` | firmar las compras y ventas | Phantom/Solflare → crea una wallet **nueva** → exportar clave privada | solo para `--live` |
 | `ANTHROPIC_KEY` | filtro de IA (`--ai`) | console.anthropic.com | solo para `--ai` |
 | `RPC_ENDPOINT` | conexión a Solana más rápida | Helius / QuickNode | opcional |
 | `JUPITER_API_KEY` | más límite de uso en Jupiter | portal.jup.ag (gratis) | opcional |
+| `BIRDEYE_API_KEY` | datos de Birdeye en vez de GeckoTerminal | birdeye.so (de pago) | **no hace falta** |
 
 > **Seguridad:** usa una wallet **solo para el bot**, con poco dinero (por ejemplo $20 en USDC y ~$2 en SOL para las comisiones). **Nunca compartas tu `.env` ni tu clave privada con nadie, ni conmigo.** El archivo `.env` ya está en `.gitignore`, así que no se sube a GitHub.
 
-**5. Backtest con datos reales de un token** (copia el "mint" / contract address de pump.fun, Birdeye o Dexscreener):
-```bash
-python -m src.rbi.backtest.run_backtest --token 9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump
-```
-
-**6. Bot simulado con precios reales** (no gasta dinero):
-```bash
-python -m src.rbi.incubate.bot --token <MINT> --strategy <la que pasó el backtest>
-```
-
-**7. Dinero real, con tamaño mínimo** (solo cuando los pasos 5 y 6 se vean bien):
+**7. Dinero real, con tamaño mínimo** (solo cuando los pasos 4 y 5 se vean bien):
 ```bash
 python -m src.rbi.incubate.bot --live --token <MINT> --strategy <la que pasó>
 ```
@@ -86,7 +87,7 @@ python -m src.rbi.research.research status 5 backtest
 
 ## 2. Backtest — `backtest/`
 Prueba cada estrategia en **varios timeframes** con `backtesting.py`:
-- **Solana** (`--token`): datos de Birdeye. Timeframes 5m / 15m / 1h. Comisión por defecto de 0.5% por lado, porque fees y slippage en memecoins son altos.
+- **Solana** (`--token`): datos gratis de GeckoTerminal (o Birdeye si pones su clave). Timeframes 5m / 15m / 1h. Comisión por defecto de 0.5% por lado, porque fees y slippage en memecoins son altos.
 - **HyperLiquid** (`--coin`): datos públicos. Timeframes 15m / 1h / 4h.
 
 Una estrategia pasa si cumple `PASS_RULES` (retorno > 0, Sharpe ≥ 0.5, drawdown ≥ -25%, ≥ 10 trades) en al menos 2 de 3 timeframes.
@@ -117,7 +118,7 @@ Para añadir una idea nueva: escribe `signals_xxx(df, p)`, crea la clase con `_m
 Bot con tamaño mínimo ($10). Checklist:
 
 - [x] Controles de riesgo (pérdida diaria máxima, tamaño máximo, cierre de emergencia)
-- [x] **Filtro anti-rug en Solana**: no compra si la liquidez es menor a $50k, si el token se puede congelar o si los 10 mayores holders tienen más del 50%
+- [x] **Filtro anti-rug en Solana**: no compra si la liquidez del pool real es menor a $50k, si casi no tiene volumen, si el creador puede congelar el token o crear más, si está marcado como honeypot, o si los 10 mayores holders tienen más del 50%. La liquidez se mide en el pool con más volumen, porque GeckoTerminal lista pools falsos con liquidez inflada. El filtro reduce el riesgo, pero no es una garantía.
 - [x] Estrategia del backtest (mismas reglas, vía `live_signal`)
 - [x] Entrada limit o market (`ENTRY_TYPE`; en Solana/Jupiter siempre es market, con slippage máximo de 3%)
 - [x] Revisa la posición y solo entra si no hay ninguna (`get_position()`)

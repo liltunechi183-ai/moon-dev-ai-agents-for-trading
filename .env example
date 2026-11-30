@@ -3,7 +3,7 @@
 # 🔒 Keep your API keys and secrets safe!
 
 # Trading APIs
-BIRDEYE_API_KEY=your_birdeye_api_key_here        # precios/velas de tokens Solana (birdeye.so)
+# BIRDEYE_API_KEY=                               # OPCIONAL y de pago. Sin ella se usa GeckoTerminal (gratis)
 RPC_ENDPOINT=your_helius_rpc_endpoint_here       # opcional: Helius/QuickNode (mas rapido que el publico)
 JUPITER_API_KEY=your_jupiter_key_here            # opcional: gratis en portal.jup.ag (mas limite de uso)
 MOONDEV_API_KEY=your_moondev_key_here

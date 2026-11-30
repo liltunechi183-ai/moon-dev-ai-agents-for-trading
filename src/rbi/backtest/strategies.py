@@ -119,6 +119,36 @@ def signals_macd_trend(df, p):
     return _out(_cross_up(macd, sig) & trend, _cross_up(sig, macd))
 
 
+# ---------- estrategias para memecoins (se mueven distinto que BTC) ----------
+def signals_volume_breakout(df, p):
+    """Idea #9: explosion de volumen + rompe el maximo reciente = entra la ola de compradores.
+    Sale si pierde la EMA rapida (el trailing stop protege la ganancia)."""
+    c, v = df["Close"], df["Volume"]
+    hi = df["High"].shift().rolling(p["lookback"]).max()
+    vol_spike = v > p["vol_mult"] * v.shift().rolling(p["vol_window"]).mean()
+    return _out((c > hi) & vol_spike, c < ema(c, p["ema_exit"]))
+
+
+def signals_trend_pullback(df, p):
+    """Idea #10: en tendencia alcista (EMA rapida > lenta), compra cuando el RSI baja y
+    vuelve a subir (compra el "dip"). Sale cuando se rompe la tendencia."""
+    c = df["Close"]
+    fast, slow, r = ema(c, p["fast"]), ema(c, p["slow"]), rsi(c, 14)
+    uptrend = fast > slow
+    dip_bounce = (r > p["rsi_bounce"]) & (r.shift().rolling(3).min() < p["rsi_dip"])
+    return _out(uptrend & dip_bounce, _cross_up(slow, fast))
+
+
+def signals_vwap_reclaim(df, p):
+    """Idea #11: el precio recupera el VWAP (precio promedio pesado por volumen) con volumen.
+    El VWAP es el "precio justo" que usan muchos traders de memecoins."""
+    c, v = df["Close"], df["Volume"]
+    typical = (df["High"] + df["Low"] + c) / 3
+    vwap = (typical * v).rolling(p["window"]).sum() / v.rolling(p["window"]).sum()
+    vol_ok = v > v.rolling(p["window"]).mean()
+    return _out(_cross_up(c, vwap) & vol_ok, c < vwap * (1 - p["exit_buffer"]))
+
+
 # ------------------------- motor comun -------------------------
 class SignalStrategy(Strategy):
     rules = None          # funcion signals_xxx
@@ -126,6 +156,7 @@ class SignalStrategy(Strategy):
     tp_pct = 0.0          # take profit (0 = sin TP)
     use_atr_stop = False  # si True, SL = atr_mult * ATR
     atr_mult = 2.0
+    trail_pct = 0.0       # trailing stop: el SL sube con el precio (0 = desactivado)
 
     @classmethod
     def params(cls):
@@ -150,6 +181,13 @@ class SignalStrategy(Strategy):
             self.buy(sl=sl, tp=tp)
         elif self.position and self.sig[-1] == -1:
             self.position.close()
+        elif self.position and self.trail_pct:
+            # trailing stop: sube el SL a (maximo desde la entrada) * (1 - trail_pct), nunca lo baja
+            for t in self.trades:
+                high = self.data.High[-(len(self.data) - t.entry_bar):].max()
+                new_sl = high * (1 - self.trail_pct)
+                if t.sl is None or new_sl > t.sl:
+                    t.sl = new_sl
 
 
 def _make(name, rules, **params):
@@ -169,6 +207,12 @@ SupplyDemandZones = _make("SupplyDemandZones", signals_sd_zones, window=48, zone
 Donchian = _make("Donchian", signals_donchian, entry_n=20, exit_n=10, use_atr_stop=True,
                  atr_mult=2.0)
 MacdTrend = _make("MacdTrend", signals_macd_trend, fast=12, slow=26, signal=9, trend=200)
+VolumeBreakout = _make("VolumeBreakout", signals_volume_breakout, lookback=20, vol_mult=3.0,
+                       vol_window=20, ema_exit=9, sl_pct=0.08, trail_pct=0.12)
+TrendPullback = _make("TrendPullback", signals_trend_pullback, fast=9, slow=21, rsi_dip=40,
+                      rsi_bounce=45, sl_pct=0.08, trail_pct=0.10)
+VwapReclaim = _make("VwapReclaim", signals_vwap_reclaim, window=48, exit_buffer=0.02,
+                    sl_pct=0.06, trail_pct=0.10)
 
 STRATEGIES = {
     "sma_cross": SmaCross,
@@ -179,7 +223,14 @@ STRATEGIES = {
     "sd_zones": SupplyDemandZones,
     "donchian": Donchian,
     "macd_trend": MacdTrend,
+    # memecoins (con trailing stop)
+    "volume_breakout": VolumeBreakout,
+    "trend_pullback": TrendPullback,
+    "vwap_reclaim": VwapReclaim,
 }
+
+# funding_fade necesita funding rates, que solo existen en perpetuos (HyperLiquid)
+SOLANA_STRATEGIES = [k for k in STRATEGIES if k != "funding_fade"]
 
 
 # ------------------------- señal en vivo -------------------------

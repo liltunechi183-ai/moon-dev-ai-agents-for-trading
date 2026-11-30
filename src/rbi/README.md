@@ -74,6 +74,40 @@ Revisa `src/rbi/incubate/bot_log.csv` a las pocas horas, y después cada 12 hora
 
 ---
 
+## Escáner de tokens — encuentra qué token y qué estrategia funcionan
+En vez de probar tokens uno por uno, el escáner:
+1. Toma los tokens del momento en GeckoTerminal (trending o los de más volumen).
+2. Los pasa por el filtro anti-rug.
+3. Les hace backtest con todas las estrategias.
+4. Te da un ranking y el comando exacto para incubar las combinaciones que pasan.
+
+```bash
+python -m src.rbi.scan                         # 10 tokens trending (~30 s por token)
+python -m src.rbi.scan --top 20 --source volume
+python -m src.rbi.scan --tokens MINT1 MINT2    # tu propia lista
+```
+> **Cuidado con la suerte:** el escáner prueba muchas combinaciones (10 tokens × 10 estrategias × 3 timeframes = 300 pruebas). Algunas van a "pasar" por pura casualidad. Por eso lo que pasa se **incuba con $10**, no se le pone dinero de verdad todavía.
+
+## Copy trading — copiar otra wallet de Solana
+**Paso 1: analiza la wallet antes de copiarla.** Revisa sus trades reales (solo los que ella firmó) y estima si gana dinero:
+```bash
+python -m src.rbi.copytrade.analyze <WALLET> --limit 3000
+```
+**Paso 2: cópiala en modo simulado** (precios reales, sin dinero):
+```bash
+python -m src.rbi.copytrade.copy_bot <WALLET>
+```
+**Paso 3: solo si el simulado va bien durante días, usa dinero real:** `--live` (necesita `SOLANA_PRIVATE_KEY` y USDC en la wallet).
+
+Qué hace el bot de copia:
+- Copia las compras con un tamaño fijo (`COPY_USD = 10`) y las ventas en la misma proporción (si el líder vende 50%, vende 50%).
+- Pasa cada compra por el filtro anti-rug.
+- Limita las posiciones (máximo 3), la pérdida diaria ($10) y tiene un stop loss propio (-30%).
+- No copia trades con más de 5 minutos de retraso, ni los trades viejos de antes de arrancar.
+- Configuración al inicio de `src/rbi/copytrade/copy_bot.py`. Registro en `copytrade/copy_log.csv`.
+
+> **Riesgos del copy trading:** siempre compras **después** que el líder, a peor precio. Si el líder es un insider o el creador del token, puede estar vendiéndote a ti. El RPC público revisa la wallet cada 20 segundos; para ir más rápido usa un `RPC_ENDPOINT` gratis de Helius.
+
 ## 1. Research — `research/`
 Fuentes: Google Scholar (papers de PhDs sobre estrategias), libros de trading y de traders, podcasts de traders, videos de trading.
 Todo va a un **backlog de ideas** para probar:
@@ -104,11 +138,18 @@ python -m src.rbi.backtest.run_backtest --synthetic      # probar sin internet
 | `sma_cross` | cruce de medias | libros trend following |
 | `rsi_mr` | reversión con RSI | papers de mean reversion |
 | `bb_breakout` | ruptura de Bollinger | videos / podcasts |
-| `funding_fade` | funding extremo negativo → long | podcast (**solo HyperLiquid**: en Solana spot no hay funding) |
+| `funding_fade` | funding extremo negativo → long | podcast (**solo HyperLiquid**: en Solana no hay funding, así que se excluye solo) |
 | `ai_agent_rules` | reglas del AI Trading Agent (MA20/MA40, RSI, volumen) | `src/agents/trading_agent.py` |
 | `sd_zones` | zonas de oferta/demanda | `nice_funcs.supply_demand_zones()` |
 | `donchian` | breakout de N velas con stop ATR | `breakout_entry` de `bot.py` |
 | `macd_trend` | MACD a favor de la EMA 200 | análisis técnico clásico |
+| `volume_breakout` | explosión de volumen + rompe el máximo reciente, con trailing stop | memecoins |
+| `trend_pullback` | en tendencia alcista, compra el "dip" cuando el RSI rebota, con trailing stop | memecoins |
+| `vwap_reclaim` | el precio recupera el VWAP con volumen, con trailing stop | memecoins |
+
+**Trailing stop:** un stop loss que sube con el precio y nunca baja. Si el token sube a $2 y el trailing es de 12%, el stop queda en $1.76: aseguras ganancia sin vender antes de tiempo. Lo usan las 3 estrategias de memecoins, tanto en el backtest como en el bot.
+
+**Stop loss, take profit y trailing salen de cada estrategia**, igual en el backtest y en el bot. Para cambiarlos usa `STRATEGY_PARAMS` en `bot.py`.
 
 Cada estrategia define sus reglas **una sola vez** (`signals_xxx` en `strategies.py`). El backtest y el bot usan la misma función, así que lo que pruebas es lo que corre en vivo.
 

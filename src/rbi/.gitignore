@@ -3,3 +3,6 @@ backtest/results/
 data/cache/
 incubate/ai_decisions.csv
 incubate/sol_state.json
+copytrade/copy_log.csv
+copytrade/copy_state.json
+copytrade/results/

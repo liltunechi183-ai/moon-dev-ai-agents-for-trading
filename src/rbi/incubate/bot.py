@@ -32,7 +32,7 @@ from pathlib import Path
 import schedule
 
 from src.rbi import agents_bridge
-from src.rbi.backtest.strategies import STRATEGIES, live_signal
+from src.rbi.backtest.strategies import STRATEGIES, live_signal, strategy_params
 from src.rbi.incubate.hl_funcs import MIN_ORDER_USD, HyperLiquid, PaperExchange
 
 # ===================== CONFIG =====================
@@ -45,8 +45,8 @@ TIMEFRAME = "1h"
 USD_SIZE = 10                   # tamaño minimo para incubar. Escala despacio.
 ENTRY_TYPE = "limit"            # "limit" o "market" (en Solana/Jupiter siempre es market)
 LIMIT_OFFSET_PCT = 0.0005       # limit un poco por debajo del precio para ser maker
-SL_PCT = 0.03                   # stop loss obligatorio
-TP_PCT = 0.06                   # take profit (None para desactivar)
+# Stop loss, take profit y trailing stop salen de la ESTRATEGIA (los mismos del backtest).
+# Para cambiarlos usa STRATEGY_PARAMS, ej: {"sl_pct": 0.05, "tp_pct": 0.1, "trail_pct": 0.08}
 RUN_EVERY_SECONDS = 60          # loop cada minuto
 
 # ---- AI Trading Agent (src/agents/trading_agent.py) como filtro ----
@@ -56,7 +56,8 @@ AI_MIN_CONFIDENCE = 60          # confianza minima (%) del agente para aceptar l
 # ---- controles de riesgo ----
 MAX_USD_SIZE = 50               # nunca mas que esto aunque cambies USD_SIZE por error
 MAX_DAILY_LOSS_USD = 5          # si pierdes esto en el dia, el bot deja de abrir
-MAX_LOSS_PCT_PER_POSITION = 5   # cierre de emergencia si la posicion pierde mas de esto
+MAX_LOSS_PCT_PER_POSITION = 5   # cierre de emergencia (minimo; si el SL de la estrategia es mas
+                                # amplio, se usa 1.5x ese SL para no cerrar antes que el backtest)
 DEBUG = False                   # True = imprime todo. Vuelve a False antes de lanzar
 LOG_FILE = Path(__file__).parent / "bot_log.csv"
 # ==================================================
@@ -97,6 +98,9 @@ class RiskManager:
         return min(USD_SIZE, MAX_USD_SIZE)
 
 
+_high_water = {}   # precio maximo desde la entrada, para el trailing stop
+
+
 def fmt(price):
     return f"{price:.6g}"           # sirve para BTC (91234.5) y memecoins (0.00001234)
 
@@ -114,8 +118,19 @@ def bot_cycle(ex, risk):
         if pos.get("closed_by"):
             log("sl_tp_hit", detail=f"{pos['closed_by']} @ {fmt(price)}")
             return
+        if not pos["in_pos"]:
+            _high_water.pop(COIN, None)
         if pos["in_pos"]:
-            if pos["pnl_pct"] <= -MAX_LOSS_PCT_PER_POSITION:
+            trail = strategy_params(STRATEGY, STRATEGY_PARAMS).get("trail_pct", 0)
+            hw = _high_water[COIN] = max(_high_water.get(COIN, pos["entry_px"]), price)
+            if trail and price <= hw * (1 - trail):
+                ex.close_position(COIN)
+                _high_water.pop(COIN, None)
+                log("trailing_stop", detail=f"maximo={fmt(hw)} precio={fmt(price)} pnl {pos['pnl_pct']:.2f}%")
+                return
+            p = strategy_params(STRATEGY, STRATEGY_PARAMS)
+            emergency = max(MAX_LOSS_PCT_PER_POSITION, 150 * p.get("sl_pct", 0))
+            if pos["pnl_pct"] <= -emergency:
                 ex.close_position(COIN)
                 log("emergency_close", detail=f"pnl {pos['pnl_pct']:.2f}%")
             elif signal == "sell" and pos["is_long"]:
@@ -151,8 +166,14 @@ def bot_cycle(ex, risk):
         entry = price * (1 - LIMIT_OFFSET_PCT) if use_limit else None
         ref = entry or price
         size = ex.round_size(COIN, risk.size_usd() / ref)
-        sl = ex.round_price(COIN, ref * (1 - SL_PCT))
-        tp = ex.round_price(COIN, ref * (1 + TP_PCT)) if TP_PCT else None
+        p = strategy_params(STRATEGY, STRATEGY_PARAMS)
+        if p.get("use_atr_stop"):
+            from src.rbi.backtest.strategies import atr
+            sl_raw = ref - p["atr_mult"] * float(atr(df).iloc[-1])
+        else:
+            sl_raw = ref * (1 - p["sl_pct"])
+        sl = ex.round_price(COIN, sl_raw)
+        tp = ex.round_price(COIN, ref * (1 + p["tp_pct"])) if p.get("tp_pct") else None
         entry = ex.round_price(COIN, entry) if entry else None
         ex.open_order_deluxe(COIN, True, size, entry_px=entry, sl_px=sl, tp_px=tp)
         log("open_long", detail=f"size={size:.6g} entry={entry or 'market'} sl={sl} tp={tp}")

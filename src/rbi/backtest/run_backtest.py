@@ -18,7 +18,7 @@ from pathlib import Path
 import pandas as pd
 from backtesting import Backtest
 
-from src.rbi.backtest.strategies import STRATEGIES
+from src.rbi.backtest.strategies import SOLANA_STRATEGIES, STRATEGIES
 from src.rbi.data import ohlcv
 
 warnings.filterwarnings("ignore")
@@ -40,6 +40,9 @@ OPT_GRIDS = {
     "sd_zones": dict(window=[24, 48, 96], zone_pct=[0.05, 0.1, 0.2], sl_pct=[0.02, 0.03, 0.05]),
     "donchian": dict(entry_n=[20, 40, 55], exit_n=[10, 20], atr_mult=[1.5, 2.0, 3.0]),
     "macd_trend": dict(fast=[8, 12], slow=[21, 26], trend=[100, 200]),
+    "volume_breakout": dict(lookback=[10, 20, 40], vol_mult=[2.0, 3.0, 5.0], trail_pct=[0.08, 0.12, 0.2]),
+    "trend_pullback": dict(fast=[5, 9], slow=[21, 34], trail_pct=[0.06, 0.1, 0.15]),
+    "vwap_reclaim": dict(window=[24, 48, 96], trail_pct=[0.06, 0.1, 0.15]),
 }
 
 
@@ -70,6 +73,20 @@ def passed(row):
             and row["trades"] >= PASS_RULES["min_trades"])
 
 
+def stats_row(name, tf, data, s):
+    """Resume las estadisticas de backtesting.py en una fila de la tabla."""
+    row = {"strategy": name, "timeframe": tf, "bars": len(data),
+           "return_pct": round(s["Return [%]"], 2),
+           "buy_hold_pct": round(s["Buy & Hold Return [%]"], 2),
+           "sharpe": round(s["Sharpe Ratio"], 2) if pd.notna(s["Sharpe Ratio"]) and abs(s["Sharpe Ratio"]) < 100 else None,
+           "max_dd_pct": round(s["Max. Drawdown [%]"], 2),
+           "win_rate": round(s["Win Rate [%]"], 1) if pd.notna(s["Win Rate [%]"]) else None,
+           "trades": int(s["# Trades"]),
+           "params": str(s._strategy)}
+    row["pass"] = passed(row)
+    return row
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--strategy", choices=list(STRATEGIES), help="por defecto: todas")
@@ -91,7 +108,7 @@ def main():
     timeframes = TIMEFRAMES_SOL if args.token else TIMEFRAMES
 
     RESULTS_DIR.mkdir(exist_ok=True)
-    names = [args.strategy] if args.strategy else list(STRATEGIES)
+    names = [args.strategy] if args.strategy else (SOLANA_STRATEGIES if args.token else list(STRATEGIES))
     rows = []
     for name in names:
         for tf, days in timeframes.items():
@@ -105,15 +122,7 @@ def main():
                 print(f"{name} {tf}: solo {len(data)} velas, se salta (token muy nuevo?)")
                 continue
             bt, s = run_one(name, data, args.cash, args.commission, args.optimize)
-            row = {"strategy": name, "timeframe": tf, "bars": len(data),
-                   "return_pct": round(s["Return [%]"], 2),
-                   "buy_hold_pct": round(s["Buy & Hold Return [%]"], 2),
-                   "sharpe": round(s["Sharpe Ratio"], 2) if pd.notna(s["Sharpe Ratio"]) and abs(s["Sharpe Ratio"]) < 100 else None,
-                   "max_dd_pct": round(s["Max. Drawdown [%]"], 2),
-                   "win_rate": round(s["Win Rate [%]"], 1) if pd.notna(s["Win Rate [%]"]) else None,
-                   "trades": int(s["# Trades"]),
-                   "params": str(s._strategy)}
-            row["pass"] = passed(row)
+            row = stats_row(name, tf, data, s)
             rows.append(row)
             if args.plot:
                 bt.plot(filename=str(RESULTS_DIR / f"{name}_{label}_{tf}.html"), open_browser=False)

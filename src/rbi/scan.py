@@ -90,10 +90,18 @@ def main():
         if not safe:
             print(f"[{i}/{len(tokens)}] {name:<14} RECHAZADO: {why}")
             continue
-        try:
-            rows = backtest_token(mint, strategies, args.commission)
-        except Exception as e:
-            print(f"[{i}/{len(tokens)}] {name:<14} error bajando datos: {e}")
+        rows = None
+        for attempt in range(2):
+            try:
+                rows = backtest_token(mint, strategies, args.commission)
+                break
+            except Exception as e:
+                if attempt == 0 and "rate limit" in str(e):
+                    print(f"[{i}/{len(tokens)}] {name:<14} limite de GeckoTerminal: espero 60s y reintento...")
+                    time.sleep(60)
+                    continue
+                print(f"[{i}/{len(tokens)}] {name:<14} error bajando datos: {e}")
+        if rows is None:
             continue
         if not rows:
             print(f"[{i}/{len(tokens)}] {name:<14} muy nuevo (menos de 100 velas): se salta")

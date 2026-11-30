@@ -16,7 +16,7 @@ import requests
 
 GT_URL = "https://api.geckoterminal.com/api/v2"
 MAX_DAYS = 179                  # el plan gratis solo da 180 dias de historia
-_MIN_INTERVAL = 2.2             # segundos entre llamadas (~27/min)
+_MIN_INTERVAL = 3.0             # segundos entre llamadas (~20/min, deja margen al limite gratis)
 _TF = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15),
        "1h": ("hour", 1), "4h": ("hour", 4), "1d": ("day", 1)}
 _TF_SEC = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
@@ -24,7 +24,7 @@ _last_call = [0.0]
 _pool_cache = {}
 
 
-def gt_get(path, params=None, retries=5):
+def gt_get(path, params=None, retries=8):
     for attempt in range(retries):
         wait = _MIN_INTERVAL - (time.time() - _last_call[0])
         if wait > 0:
@@ -33,7 +33,7 @@ def gt_get(path, params=None, retries=5):
         r = requests.get(f"{GT_URL}{path}", params=params, timeout=20,
                          headers={"accept": "application/json"})
         if r.status_code == 429:                       # rate limit: esperar y reintentar
-            time.sleep(10 * (attempt + 1))
+            time.sleep(min(15 * (attempt + 1), 60))   # espera cada vez mas (max 1 minuto)
             continue
         if r.status_code >= 400:
             raise RuntimeError(f"GeckoTerminal {r.status_code}: {r.text[:200]}")

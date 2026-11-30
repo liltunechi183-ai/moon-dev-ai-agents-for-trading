@@ -122,3 +122,14 @@ def test_coinbase_mode_skips_short_whales(tmp_path, monkeypatch):
     assert ws.find_whale()['address'] == ADDR      # the $90M short is ignored
     monkeypatch.setattr(ws, 'CAN_SHORT', True)
     assert ws.find_whale()['address'] == '0xshort'
+
+
+def test_ntfy_alert_on_enter(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(ws, 'NTFY_TOPIC', 'my-topic')
+    monkeypatch.setattr(ws.requests, 'post', lambda url, **kw: sent.append((url, kw)))
+    ws.log_event('ENTER', side='LONG', price=100_000, whale_value=50_000_000, detail='x')
+    ws.log_event('IGNORED_EVENT')
+    assert len(sent) == 1 and sent[0][0] == 'https://ntfy.sh/my-topic'
+    assert b'LONG BTC @ $100,000' in sent[0][1]['data']

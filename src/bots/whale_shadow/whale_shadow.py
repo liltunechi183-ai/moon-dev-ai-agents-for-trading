@@ -126,6 +126,16 @@ LOG_CSV = os.path.join(os.path.dirname(__file__),
 HL_INFO_URL = 'https://api.hyperliquid.xyz/info'
 HYPER_LIQUID_KEY = os.getenv('HYPER_LIQUID_KEY')
 
+# ---- 📱 phone alerts via ntfy (https://ntfy.sh) ----
+# put NTFY_TOPIC=your-secret-topic in .env, subscribe to it in the ntfy app
+NTFY_TOPIC = os.getenv('NTFY_TOPIC', '').strip()
+NTFY_SERVER = os.getenv('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
+NTFY_EVENTS = {'LOCK': ('🐋 Whale locked', 'default'),
+               'ENTER': ('🚀 Entered', 'high'),
+               'EXIT': ('🚪 Exited', 'high'),
+               'ERROR': ('❌ Bot error', 'default')}
+_last_error_alert = [0.0]
+
 
 api = MoonDevAPI()
 def make_account():
@@ -198,6 +208,30 @@ def log_event(event, **fields):
         if write_header:
             w.writeheader()
         w.writerow({k: row.get(k, '') for k in w.fieldnames})
+    notify(event, fields)
+
+
+def notify(event, fields):
+    """Push LOCK / ENTER / EXIT / ERROR to your phone through ntfy 📱"""
+    if not NTFY_TOPIC or event not in NTFY_EVENTS:
+        return
+    title, priority = NTFY_EVENTS[event]
+    mode = 'PAPER' if DRY_RUN else 'LIVE'
+    parts = [f"{fields.get('side', '')} {SYMBOL}".strip()]
+    if fields.get('price'):
+        parts.append(f"@ ${float(fields['price']):,.0f}")
+    if fields.get('whale_value'):
+        parts.append(f"| whale {fmt_money(fields['whale_value'])}")
+    body = ' '.join(parts)
+    if fields.get('detail'):
+        body += f"\n{fields['detail']}"
+    try:
+        requests.post(f'{NTFY_SERVER}/{NTFY_TOPIC}', data=body.encode('utf-8'),
+                      headers={'Title': f'{title} ({mode})'.encode('utf-8'),
+                               'Priority': priority, 'Tags': 'whale'},
+                      timeout=10)
+    except Exception as e:
+        print(f'{Fore.YELLOW}⚠️ ntfy alert failed: {e}')
 
 
 def quiet(fn, *args, **kwargs):
@@ -668,6 +702,8 @@ def startup_checks():
               f'(no leverage on spot)')
     print(f'{Fore.CYAN}🏦 trading on: {EXCHANGE}'
           f"{'' if CAN_SHORT else ' (spot, long whales only)'}")
+    print(f'{Fore.CYAN}📱 ntfy alerts: '
+          f"{NTFY_SERVER + '/' + NTFY_TOPIC if NTFY_TOPIC else 'off (set NTFY_TOPIC in .env)'}")
     print(f'{Fore.CYAN}📡 positions feed: '
           f"{'Moon Dev API' if api.use_moondev else 'free Hyperliquid scan'}"
           f' | fills feed: {FILLS_SOURCE}')
@@ -703,6 +739,12 @@ def main():
     startup_checks()
     say("🌙 Moon Dev's Whale Shadow Bot is live. "
         'Hunting whales... 🐋')
+    if NTFY_TOPIC:
+        try:
+            requests.post(f'{NTFY_SERVER}/{NTFY_TOPIC}', timeout=10,
+                          data='Whale Shadow Bot started, hunting whales'.encode())
+        except Exception as e:
+            print(f'{Fore.YELLOW}⚠️ ntfy alert failed: {e}')
     while True:
         try:
             loop_once()
@@ -712,6 +754,9 @@ def main():
             break
         except Exception as e:
             print(f'{Fore.RED}❌ Moon Dev error: {e}')
+            if time.time() - _last_error_alert[0] > 1800:  # max 1 per 30 min
+                _last_error_alert[0] = time.time()
+                notify('ERROR', {'detail': str(e)[:300]})
             print(f'{Fore.RED}{traceback.format_exc()}')
         try:
             time.sleep(LOOP_SECONDS)

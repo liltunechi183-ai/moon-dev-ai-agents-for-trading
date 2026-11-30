@@ -1,0 +1,5 @@
+
+# 🐋 Whale Shadow Bot (Hyperliquid)
+hyperliquid-python-sdk
+eth-account
+colorama

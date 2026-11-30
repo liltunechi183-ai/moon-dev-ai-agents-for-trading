@@ -56,4 +56,4 @@ dont_overtrade.txt
 ohlcv_data/
 **/ohlcv_data/
 trading_history/
-**/trading_history/
+**/trading_history/whale_shadow_log.csv

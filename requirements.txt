@@ -19,5 +19,6 @@ anthropic
 hyperliquid-python-sdk
 eth-account
 
-# Usados por los agentes originales de src/core (opcional)
-pandas_ta
+# Nota: los agentes viejos de src/core usan pandas_ta, que NO instala en Python 3.14
+# (depende de numba). El sistema RBI no lo necesita. Si usas Python <= 3.13 y quieres
+# los agentes viejos: pip install pandas_ta

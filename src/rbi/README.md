@@ -117,6 +117,14 @@ Qué te avisa:
 - **Copy bot:** cada vez que la wallet líder **compra o vende**, con el token, el monto, un link a Dexscreener y qué hizo el bot (copió o rechazó y por qué). También los stop loss.
 - **Bot de incubación:** cuando compra, vende, toca stop loss / take profit / trailing stop, llega al límite de pérdida diaria, o hay un error. Los `no_signal` de cada minuto no se notifican, para no hacer spam.
 
+### Vigilante de wallet (solo avisos, sin copiar)
+Te manda a un tema de ntfy **propio** cada compra y venta de una wallet, con el monto, la liquidez del pool, un link a Dexscreener y un botón para ver la transacción en Solscan. No copia nada ni usa dinero.
+```bash
+python -m src.rbi.copytrade.watch <WALLET> --topic <tema-solo-para-esta-wallet>
+python -m src.rbi.copytrade.watch <WALLET> --topic <tema> --last 3   # manda también sus 3 últimos trades, como prueba
+```
+Si lo detienes y lo vuelves a arrancar, te avisa de los trades que pasaron mientras estaba apagado (marcados como "atrasado").
+
 ## 1. Research — `research/`
 Fuentes: Google Scholar (papers de PhDs sobre estrategias), libros de trading y de traders, podcasts de traders, videos de trading.
 Todo va a un **backlog de ideas** para probar:

@@ -6,3 +6,4 @@ incubate/sol_state.json
 copytrade/copy_log.csv
 copytrade/copy_state.json
 copytrade/results/
+copytrade/watch_state_*.json

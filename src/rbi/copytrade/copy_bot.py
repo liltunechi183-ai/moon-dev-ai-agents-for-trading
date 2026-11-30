@@ -21,6 +21,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.rbi import notify as ntfy
 from src.rbi.copytrade.swaps import BASE_MINTS, USDC_MINT, Rpc, base_to_usd, parse_swap
 
 # ===================== CONFIG =====================
@@ -48,6 +49,21 @@ def log(event, detail=""):
         if new:
             w.writerow(["time", "event", "detail"])
         w.writerow([t, event, detail])
+
+
+# que significa cada resultado de Copier.handle(), para la notificacion
+RESULT_TEXT = {
+    "bought": "✅ COPIADO: el bot compró ${usd}",
+    "sold": "✅ COPIADO: el bot vendió su parte",
+    "unsafe": "⛔ NO copiado: no pasó el filtro anti-rug ({why})",
+    "skip_small": "⏭️ NO copiado: trade muy pequeño",
+    "skip_late": "⏭️ NO copiado: llegó tarde (más de 5 min)",
+    "skip_have": "⏭️ Ya teníamos este token copiado",
+    "skip_max_pos": "⏭️ NO copiado: ya hay el máximo de posiciones abiertas",
+    "risk_block": "🛑 NO copiado: se alcanzó la pérdida máxima del día",
+    "skip_not_copied": "ℹ️ No teníamos este token (no se había copiado la compra)",
+    "skip_base": "ℹ️ Movimiento entre SOL/USDC, no es un trade",
+}
 
 
 # ------------------------- ejecutores -------------------------
@@ -116,6 +132,7 @@ class Copier:
         self.positions = st.get("positions", {}) if same else {}
         self.last_sig = st.get("last_sig") if same else None
         self.day, self.day_pnl = datetime.now(timezone.utc).date().isoformat(), 0.0
+        self.last_reason, self.last_pnl = "", 0.0
 
     def save(self):
         STATE_FILE.write_text(json.dumps({"leader": self.leader, "live": self.ex.live,
@@ -153,6 +170,7 @@ class Copier:
                 ok, why = self.safety(mint)
                 if not ok:
                     log("unsafe_token", f"{mint[:8]}: {why}")
+                    self.last_reason = why
                     return "unsafe"
             pos = self.ex.buy(mint, COPY_USD)
             pos["time"] = self.now()
@@ -172,6 +190,7 @@ class Copier:
         pos = self.positions[mint]
         tokens, px, pnl = self.ex.sell(mint, pos, frac)
         self._track_pnl(pnl)
+        self.last_pnl = pnl
         if frac >= 0.999:
             self.positions.pop(mint)
         else:
@@ -181,6 +200,23 @@ class Copier:
         log("copy_sell", f"{mint} {frac:.0%} @ {px:.6g} pnl ${pnl:+.2f} ({reason})")
         return "sold"
 
+    def notify_trade(self, trade, result):
+        """Notificacion al celular por cada trade del lider, con lo que hizo el bot."""
+        if result == "skip_base":
+            return
+        mint, buy = trade["mint"], trade["side"] == "buy"
+        name = ntfy.token_name(mint)
+        mode = "" if self.ex.live else " (simulado)"
+        what = RESULT_TEXT.get(result, result).format(usd=COPY_USD, why=self.last_reason)
+        if result == "sold":
+            what += f", PnL ${self.last_pnl:+.2f}"
+        msg = (f"La wallet {'COMPRÓ' if buy else 'VENDIÓ'} ${trade['usd']:,.0f} de {name}\n"
+               f"Bot{mode}: {what}\nMint: {mint}")
+        ntfy.notify(f"{'🟢 COMPRA' if buy else '🔴 VENTA'} {name} ${trade['usd']:,.0f}", msg,
+                    priority=4 if result in ("bought", "sold") else 3,
+                    tags=["chart_with_upwards_trend" if buy else "chart_with_downwards_trend"],
+                    click=ntfy.token_link(mint))
+
     def check_stops(self):
         for mint, pos in list(self.positions.items()):
             try:
@@ -189,6 +225,10 @@ class Copier:
                 continue
             if px <= pos["entry_px"] * (1 - STOP_LOSS_PCT):
                 self._sell(mint, 1.0, f"stop loss {STOP_LOSS_PCT:.0%}")
+                name = ntfy.token_name(mint)
+                ntfy.notify(f"🛑 Stop loss {name}", f"La posición copiada cayó {STOP_LOSS_PCT:.0%}. "
+                            f"El bot vendió. PnL ${self.last_pnl:+.2f}",
+                            priority=4, tags=["stop_sign"], click=ntfy.token_link(mint))
 
     def poll(self, rpc):
         if self.last_sig is None:                  # primer arranque: no copiar lo viejo
@@ -208,7 +248,9 @@ class Copier:
             if trade:
                 trade["usd"] = base_to_usd(trade["base_mint"], trade["base_amount"])
                 log("leader_trade", f"{trade['side']} {trade['mint'][:8]} ${trade['usd']:,.0f}")
-                self.handle(trade)
+                self.last_reason, self.last_pnl = "", 0.0
+                result = self.handle(trade)
+                self.notify_trade(trade, result)
         self.save()
 
 
@@ -223,6 +265,12 @@ def main():
     copier = Copier(args.leader, LiveCopy() if args.live else PaperCopy())
     rpc = Rpc()
     log("mode", f"{'LIVE' if args.live else 'SIMULADO'} | ${COPY_USD} por trade | max {MAX_OPEN_POSITIONS} posiciones")
+    if ntfy.enabled():
+        ntfy.notify("👀 Copy bot encendido", f"Siguiendo la wallet {args.leader[:6]}...{args.leader[-4:]}"
+                    f" ({'DINERO REAL' if args.live else 'simulado'})", tags=["eyes"])
+        log("ntfy", "notificaciones activadas")
+    else:
+        log("ntfy", "sin notificaciones (pon NTFY_TOPIC en .env para recibirlas en el celular)")
     while True:
         try:
             copier.poll(rpc)

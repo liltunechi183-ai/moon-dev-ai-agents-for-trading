@@ -108,6 +108,15 @@ Qué hace el bot de copia:
 
 > **Riesgos del copy trading:** siempre compras **después** que el líder, a peor precio. Si el líder es un insider o el creador del token, puede estar vendiéndote a ti. El RPC público revisa la wallet cada 20 segundos; para ir más rápido usa un `RPC_ENDPOINT` gratis de Helius.
 
+## Notificaciones al celular (ntfy)
+1. Instala la app **ntfy** en tu celular y suscríbete a un tema con un nombre difícil de adivinar (el nombre funciona como contraseña).
+2. Pon ese nombre en tu `.env`: `NTFY_TOPIC=tu-tema-secreto`
+3. Prueba: `python -m src.rbi.notify`
+
+Qué te avisa:
+- **Copy bot:** cada vez que la wallet líder **compra o vende**, con el token, el monto, un link a Dexscreener y qué hizo el bot (copió o rechazó y por qué). También los stop loss.
+- **Bot de incubación:** cuando compra, vende, toca stop loss / take profit / trailing stop, llega al límite de pérdida diaria, o hay un error. Los `no_signal` de cada minuto no se notifican, para no hacer spam.
+
 ## 1. Research — `research/`
 Fuentes: Google Scholar (papers de PhDs sobre estrategias), libros de trading y de traders, podcasts de traders, videos de trading.
 Todo va a un **backlog de ideas** para probar:

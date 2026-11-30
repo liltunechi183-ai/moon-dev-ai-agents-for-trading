@@ -63,6 +63,33 @@ LOG_FILE = Path(__file__).parent / "bot_log.csv"
 # ==================================================
 
 
+# eventos que llegan al celular (ntfy). "no_signal" y "holding" no, para no hacer spam.
+NOTIFY_EVENTS = {
+    "start": ("🤖 Bot encendido", 2, ["robot"]),
+    "open_long": ("🟢 Bot COMPRÓ", 4, ["green_circle"]),
+    "exit_signal": ("🔴 Bot VENDIÓ (señal)", 4, ["red_circle"]),
+    "sl_tp_hit": ("🎯 Stop loss / take profit", 4, ["dart"]),
+    "trailing_stop": ("📉 Trailing stop", 4, ["chart_with_downwards_trend"]),
+    "emergency_close": ("🚨 Cierre de emergencia", 5, ["rotating_light"]),
+    "risk_block": ("🛑 Límite de pérdida diaria", 4, ["stop_sign"]),
+    "error": ("⚠️ Error en el bot", 3, ["warning"]),
+}
+
+
+def _notify(event, detail):
+    if event not in NOTIFY_EVENTS:
+        return
+    from src.rbi import notify as ntfy
+    if not ntfy.enabled():
+        return
+    title, prio, tags = NOTIFY_EVENTS[event]
+    name = ntfy.token_name(COIN) if EXCHANGE == "solana" else COIN
+    mode = "" if getattr(_notify, "live", False) else " (simulado)"
+    click = ntfy.token_link(COIN) if EXCHANGE == "solana" else None
+    ntfy.notify(f"{title}: {name}{mode}", f"{STRATEGY} | {detail}", priority=prio, tags=tags,
+                click=click, dedupe_minutes=30 if event in ("error", "risk_block") else 0)
+
+
 def log(event, **kw):
     row = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, **kw}
     print(" | ".join(f"{k}={v}" for k, v in row.items()))
@@ -73,6 +100,10 @@ def log(event, **kw):
             w.writeheader()
         w.writerow({"time": row["time"], "event": event,
                     "detail": "; ".join(f"{k}={v}" for k, v in kw.items())})
+    try:
+        _notify(event, "; ".join(str(v) for v in kw.values()))
+    except Exception:
+        pass   # una notificacion fallida nunca debe detener el bot
 
 
 class RiskManager:
@@ -229,6 +260,9 @@ def main():
     COIN = args.token or args.coin or COIN
     AI_CONFIRM = AI_CONFIRM or args.ai
 
+    _notify.live = bool(args.live)
+    if args.cycles:
+        NOTIFY_EVENTS.clear()     # la simulacion rapida no manda notificaciones
     if args.live and EXCHANGE == "solana":
         from src.rbi.incubate.sol_funcs import SolanaJupiter
         ex = SolanaJupiter()
